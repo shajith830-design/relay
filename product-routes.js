@@ -455,6 +455,15 @@ function installProductRoutes(app, db, isProduction) {
     `).run(eventKey, workspaceId, implementationId, eventType, JSON.stringify(payload));
   }
 
+  async function enqueueExternalActionApproval({ workspaceId, implementationId, eventId, actionType, payload }) {
+    await database.prepare(`
+      INSERT INTO product_external_action_approvals
+        (workspace_id, implementation_id, event_id, action_type, payload)
+      VALUES ($1, $2, $3, $4, $5::jsonb)
+      ON CONFLICT (event_id, action_type) DO NOTHING
+    `).run(workspaceId, implementationId, eventId, actionType, JSON.stringify(payload));
+  }
+
   async function recalculateBudgetBurn(implementationId, workspaceId) {
     const implementation = await database.prepare(`
       SELECT id, customer_name, budget_type, budget_limit, hard_lock_on_exceed, last_alert_threshold_sent
@@ -3304,9 +3313,6 @@ function installProductRoutes(app, db, isProduction) {
           `).get(event.workspace_id);
           if (!event.email_sent_at) {
             if (settings?.email_enabled) {
-              const apiKey = process.env.RESEND_API_KEY?.trim();
-              const from = process.env.AUTH_EMAIL_FROM?.trim();
-              if (!apiKey || !from) throw new Error("Email notifications are enabled but Resend is not configured.");
               const recipientRows = ["customer.escalation", "customer.task_reminder", "team.message", "change_order.pending"].includes(event.event_type)
                 ? [{ email: event.payload.recipientEmail }]
                 : event.event_type === "task.reminder" && event.payload.assignedUserId
@@ -3318,40 +3324,31 @@ function installProductRoutes(app, db, isProduction) {
                   JOIN product_users u ON u.id = m.user_id WHERE m.workspace_id = $1
                 `).all(event.workspace_id);
               if (recipientRows.length) {
-                const emailUrl = process.env.NODE_ENV === "test" && process.env.AUTH_EMAIL_API_URL
-                  ? process.env.AUTH_EMAIL_API_URL
-                  : "https://api.resend.com/emails";
-                const response = await fetch(emailUrl, {
-                  method: "POST",
-                  headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    from,
-                    to: recipientRows.map((row) => row.email),
-                    subject: event.event_type === "customer.escalation"
-                      ? `Relay follow-up needed: ${event.payload.customerName}`
-                      : event.event_type === "customer.task_reminder"
-                        ? `Onboarding task due: ${event.payload.customerName}`
-                        : event.event_type === "team.message"
-                          ? `Your implementation team replied`
-                          : event.event_type === "change_order.pending"
-                            ? `Change order ready for review: ${event.payload.title}`
-                      : event.event_type === "budget.burn_alert"
-                        ? `${event.payload.severity}: ${event.payload.customerName} (${event.payload.threshold}% budget threshold)`
-                        : `Relay update: ${event.payload.taskTitle || implementation?.customer_name || "customer implementation"}`,
-                    text: event.event_type === "customer.escalation"
-                      ? `${message}\n\nPlease contact the implementation team if you can help move this forward.`
-                      : ["customer.task_reminder", "team.message"].includes(event.event_type)
-                        ? `${message}\n\nIf you cannot access your portal link, reply to your implementation team and they can send a new one.`
-                      : `${message}\n\nOpen your Relay workspace to review the next steps.`
-                  }),
-                  signal: AbortSignal.timeout(10000)
+                const subject = event.event_type === "customer.escalation"
+                  ? `Relay follow-up needed: ${event.payload.customerName}`
+                  : event.event_type === "customer.task_reminder"
+                    ? `Onboarding task due: ${event.payload.customerName}`
+                    : event.event_type === "team.message"
+                      ? "Your implementation team replied"
+                      : event.event_type === "change_order.pending"
+                        ? `Change order ready for review: ${event.payload.title}`
+                        : event.event_type === "budget.burn_alert"
+                          ? `${event.payload.severity}: ${event.payload.customerName} (${event.payload.threshold}% budget threshold)`
+                          : `Relay update: ${event.payload.taskTitle || implementation?.customer_name || "customer implementation"}`;
+                const text = event.event_type === "customer.escalation"
+                  ? `${message}\n\nPlease contact the implementation team if you can help move this forward.`
+                  : ["customer.task_reminder", "team.message"].includes(event.event_type)
+                    ? `${message}\n\nIf you cannot access your portal link, reply to your implementation team and they can send a new one.`
+                    : `${message}\n\nOpen your Relay workspace to review the next steps.`;
+                await enqueueExternalActionApproval({
+                  workspaceId: event.workspace_id,
+                  implementationId: event.implementation_id,
+                  eventId: event.id,
+                  actionType: "email.send",
+                  payload: { to: recipientRows.map((row) => row.email), subject, text }
                 });
-                if (!response.ok) throw new Error(`Email provider returned HTTP ${response.status}.`);
               }
             }
-            await database.prepare(
-              "UPDATE product_workspace_events SET email_sent_at = CURRENT_TIMESTAMP WHERE id = $1"
-            ).run(event.id);
           }
 
           const integrations = await database.prepare(`
@@ -3377,40 +3374,18 @@ function installProductRoutes(app, db, isProduction) {
               const slackMessage = event.event_type === "budget.burn_alert" || event.event_type === "task.reminder"
                 ? message
                 : `Relay: ${event.event_type.replaceAll(".", " ")} for ${implementation?.customer_name || "a customer"}. Open Relay to review.`;
-              const delivery = await sendSlackWebhook(decryptIntegrationValue(slack.webhook_url_cipher), slackMessage);
-              if (!delivery.success) throw new Error(delivery.message);
+              await enqueueExternalActionApproval({
+                workspaceId: event.workspace_id,
+                implementationId: event.implementation_id,
+                eventId: event.id,
+                actionType: "slack.send",
+                payload: { message: slackMessage }
+              });
             }
-            await database.prepare(
-              "UPDATE product_workspace_events SET slack_sent_at = CURRENT_TIMESTAMP WHERE id = $1"
-            ).run(event.id);
           }
           const hubspot = integrations.find((item) => item.provider === "hubspot");
           if (!event.hubspot_synced_at) {
             if (hubspot && implementation) {
-              let accessToken = decryptIntegrationValue(hubspot.access_token_cipher);
-              if (hubspot.token_expires_at && Date.parse(hubspot.token_expires_at) <= Date.now()) {
-                if (!hubspot.refresh_token_cipher) throw new Error("HubSpot authorization expired. Reconnect HubSpot.");
-                const refreshResponse = await fetch("https://api.hubapi.com/oauth/v3/token", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                  body: new URLSearchParams({
-                    grant_type: "refresh_token",
-                    client_id: process.env.HUBSPOT_CLIENT_ID || "",
-                    client_secret: process.env.HUBSPOT_CLIENT_SECRET || "",
-                    refresh_token: decryptIntegrationValue(hubspot.refresh_token_cipher)
-                  }),
-                  signal: AbortSignal.timeout(10000)
-                });
-                const refreshed = await refreshResponse.json().catch(() => ({}));
-                if (!refreshResponse.ok || !refreshed.access_token) throw new Error("HubSpot authorization could not be refreshed.");
-                accessToken = refreshed.access_token;
-                await database.prepare(`
-                  UPDATE product_workspace_integrations SET access_token_cipher = $1,
-                    token_expires_at = $2, updated_at = CURRENT_TIMESTAMP
-                  WHERE workspace_id = $3 AND provider = 'hubspot'
-                `).run(encryptIntegrationValue(accessToken),
-                  new Date(Date.now() + refreshed.expires_in * 1000).toISOString(), event.workspace_id);
-              }
               const deal = await database.prepare(`
                 SELECT deal_id FROM product_hubspot_implementation_links
                 WHERE implementation_id = $1 AND workspace_id = $2
@@ -3419,28 +3394,14 @@ function installProductRoutes(app, db, isProduction) {
                 dealname: `${implementation.customer_name} onboarding`,
                 description: `Relay implementation: ${implementation.completed_tasks}/${implementation.total_tasks} tasks complete; ${implementation.overdue_tasks} overdue; ${implementation.blocked_tasks} blocked.`
               };
-              const dealResponse = await fetch(deal
-                ? `https://api.hubapi.com/crm/v3/objects/deals/${encodeURIComponent(deal.deal_id)}`
-                : "https://api.hubapi.com/crm/v3/objects/deals", {
-                method: deal ? "PATCH" : "POST",
-                headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-                body: JSON.stringify({ properties }),
-                signal: AbortSignal.timeout(10000)
+              await enqueueExternalActionApproval({
+                workspaceId: event.workspace_id,
+                implementationId: event.implementation_id,
+                eventId: event.id,
+                actionType: "hubspot.upsert_deal",
+                payload: { dealId: deal?.deal_id || null, properties }
               });
-              const dealResult = dealResponse.status === 204 ? {} : await dealResponse.json().catch(() => ({}));
-              if (!dealResponse.ok || (!deal && !dealResult.id)) throw new Error(`HubSpot CRM returned HTTP ${dealResponse.status}.`);
-              if (!deal) {
-                await database.prepare(`
-                  INSERT INTO product_hubspot_implementation_links (implementation_id, workspace_id, deal_id)
-                  VALUES ($1, $2, $3)
-                  ON CONFLICT (implementation_id) DO UPDATE SET deal_id = excluded.deal_id,
-                    workspace_id = excluded.workspace_id, updated_at = CURRENT_TIMESTAMP
-                `).run(event.implementation_id, event.workspace_id, String(dealResult.id));
-              }
             }
-            await database.prepare(
-              "UPDATE product_workspace_events SET hubspot_synced_at = CURRENT_TIMESTAMP WHERE id = $1"
-            ).run(event.id);
           }
           await database.prepare(`
             UPDATE product_workspace_events
@@ -3470,9 +3431,181 @@ function installProductRoutes(app, db, isProduction) {
           }));
         }
       }
+      const approvedActions = await database.prepare(`
+        UPDATE product_external_action_approvals
+        SET status = 'processing', attempts = attempts + 1, last_attempted_at = CURRENT_TIMESTAMP
+        WHERE id IN (
+          SELECT id FROM product_external_action_approvals
+          WHERE status = 'approved'
+          ORDER BY id
+          LIMIT 50
+          FOR UPDATE SKIP LOCKED
+        )
+        RETURNING id, workspace_id, implementation_id, event_id, action_type, payload
+      `).all();
+      let actionsProcessed = 0;
+      let actionFailures = 0;
+      for (const action of approvedActions) {
+        try {
+          if (action.action_type === "email.send") {
+            if (!Array.isArray(action.payload.to) || action.payload.to.length === 0
+              || !action.payload.to.every((email) => typeof email === "string")
+              || typeof action.payload.subject !== "string" || typeof action.payload.text !== "string") {
+              throw new Error("The approved email action is invalid.");
+            }
+            const apiKey = process.env.RESEND_API_KEY?.trim();
+            const from = process.env.AUTH_EMAIL_FROM?.trim();
+            if (!apiKey || !from) throw new Error("Email notifications are enabled but Resend is not configured.");
+            const emailUrl = process.env.NODE_ENV === "test" && process.env.AUTH_EMAIL_API_URL
+              ? process.env.AUTH_EMAIL_API_URL
+              : "https://api.resend.com/emails";
+            const response = await fetch(emailUrl, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+              body: JSON.stringify({
+                from,
+                to: action.payload.to,
+                subject: action.payload.subject,
+                text: action.payload.text
+              }),
+              signal: AbortSignal.timeout(10000)
+            });
+            if (!response.ok) throw new Error(`Email provider returned HTTP ${response.status}.`);
+          } else if (action.action_type === "slack.send") {
+            if (typeof action.payload.message !== "string" || action.payload.message.length === 0) {
+              throw new Error("The approved Slack action is invalid.");
+            }
+            const slack = await database.prepare(`
+              SELECT webhook_url_cipher FROM product_workspace_integrations
+              WHERE workspace_id = $1 AND provider = 'slack'
+            `).get(action.workspace_id);
+            if (!slack?.webhook_url_cipher) throw new Error("Slack is no longer connected.");
+            const delivery = await sendSlackWebhook(
+              decryptIntegrationValue(slack.webhook_url_cipher),
+              action.payload.message
+            );
+            if (!delivery.success) throw new Error(delivery.message);
+          } else if (action.action_type === "hubspot.upsert_deal") {
+            const hubspot = await database.prepare(`
+              SELECT access_token_cipher, refresh_token_cipher, token_expires_at
+              FROM product_workspace_integrations
+              WHERE workspace_id = $1 AND provider = 'hubspot'
+            `).get(action.workspace_id);
+            if (!hubspot) throw new Error("HubSpot is no longer connected.");
+            const properties = action.payload.properties;
+            if (!properties || typeof properties !== "object" || Array.isArray(properties)) {
+              throw new Error("The approved HubSpot action is invalid.");
+            }
+            let accessToken = decryptIntegrationValue(hubspot.access_token_cipher);
+            if (hubspot.token_expires_at && Date.parse(hubspot.token_expires_at) <= Date.now()) {
+              if (!hubspot.refresh_token_cipher) throw new Error("HubSpot authorization expired. Reconnect HubSpot.");
+              const refreshResponse = await fetch("https://api.hubapi.com/oauth/v3/token", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({
+                  grant_type: "refresh_token",
+                  client_id: process.env.HUBSPOT_CLIENT_ID || "",
+                  client_secret: process.env.HUBSPOT_CLIENT_SECRET || "",
+                  refresh_token: decryptIntegrationValue(hubspot.refresh_token_cipher)
+                }),
+                signal: AbortSignal.timeout(10000)
+              });
+              const refreshed = await refreshResponse.json().catch(() => ({}));
+              if (!refreshResponse.ok || !refreshed.access_token) {
+                throw new Error("HubSpot authorization could not be refreshed.");
+              }
+              accessToken = refreshed.access_token;
+              await database.prepare(`
+                UPDATE product_workspace_integrations SET access_token_cipher = $1,
+                  token_expires_at = $2, updated_at = CURRENT_TIMESTAMP
+                WHERE workspace_id = $3 AND provider = 'hubspot'
+              `).run(encryptIntegrationValue(accessToken),
+                new Date(Date.now() + refreshed.expires_in * 1000).toISOString(), action.workspace_id);
+            }
+            const dealId = action.payload.dealId;
+            const dealResponse = await fetch(dealId
+              ? `https://api.hubapi.com/crm/v3/objects/deals/${encodeURIComponent(dealId)}`
+              : "https://api.hubapi.com/crm/v3/objects/deals", {
+              method: dealId ? "PATCH" : "POST",
+              headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ properties }),
+              signal: AbortSignal.timeout(10000)
+            });
+            const dealResult = dealResponse.status === 204 ? {} : await dealResponse.json().catch(() => ({}));
+            if (!dealResponse.ok || (!dealId && !dealResult.id)) {
+              throw new Error(`HubSpot CRM returned HTTP ${dealResponse.status}.`);
+            }
+            if (!dealId) {
+              await database.prepare(`
+                INSERT INTO product_hubspot_implementation_links (implementation_id, workspace_id, deal_id)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (implementation_id) DO UPDATE SET deal_id = excluded.deal_id,
+                  workspace_id = excluded.workspace_id, updated_at = CURRENT_TIMESTAMP
+              `).run(action.implementation_id, action.workspace_id, String(dealResult.id));
+            }
+          } else {
+            throw new Error("Unsupported external action type.");
+          }
+          await database.prepare(`
+            UPDATE product_external_action_approvals
+            SET status = 'sent', processed_at = CURRENT_TIMESTAMP, last_error = ''
+            WHERE id = $1 AND status = 'processing'
+          `).run(action.id);
+          actionsProcessed += 1;
+          const eventDeliveryColumn = {
+            "email.send": "email_sent_at",
+            "slack.send": "slack_sent_at",
+            "hubspot.upsert_deal": "hubspot_synced_at"
+          }[action.action_type];
+          try {
+            await database.prepare(`
+              UPDATE product_workspace_events
+              SET ${eventDeliveryColumn} = CURRENT_TIMESTAMP
+              WHERE id = $1
+            `).run(action.event_id);
+          } catch (error) {
+            console.error(JSON.stringify({
+              event: "external_action_event_update_failed",
+              approval_id: action.id,
+              message: safeDeliveryError(error)
+            }));
+          }
+          try {
+            await writeAuditLog({
+              workspaceId: action.workspace_id,
+              implementationId: action.implementation_id,
+              actorId: "system:external-action-worker",
+              action: "external_action.sent",
+              diff: { approvalId: action.id, eventId: action.event_id, actionType: action.action_type }
+            });
+          } catch (error) {
+            console.error(JSON.stringify({
+              event: "external_action_audit_failed",
+              approval_id: action.id,
+              message: safeDeliveryError(error)
+            }));
+          }
+        } catch (error) {
+          actionFailures += 1;
+          const message = safeDeliveryError(error);
+          await database.prepare(`
+            UPDATE product_external_action_approvals
+            SET status = 'failed', last_error = $2, processed_at = CURRENT_TIMESTAMP
+            WHERE id = $1 AND status = 'processing'
+          `).run(action.id, message);
+          console.error(JSON.stringify({
+            event: "external_action_delivery_failed",
+            approval_id: action.id,
+            action_type: action.action_type,
+            message
+          }));
+        }
+      }
       return res.json({
         processed,
         failures,
+        actionsProcessed,
+        actionFailures,
         remindersQueued: reminders.length + customerTaskReminders.length,
         hubspotImportsCreated,
         hubspotImportFailures,
@@ -3669,6 +3802,77 @@ function installProductRoutes(app, db, isProduction) {
       LIMIT 50
     `).all(req.product.workspaceId);
     return res.json({ events });
+  });
+
+  app.get("/api/product/external-action-approvals", requireSession, async (req, res) => {
+    if (!req.product.capabilities.administerWorkspace) {
+      return sendError(res, 403, "Only a workspace admin can review external actions.");
+    }
+    const actions = await database.prepare(`
+      SELECT approval.id, approval.implementation_id, approval.event_id,
+        approval.action_type, approval.status, approval.payload, approval.attempts,
+        approval.last_error, approval.last_attempted_at, approval.created_at,
+        event.event_type, implementation.customer_name
+      FROM product_external_action_approvals approval
+      JOIN product_workspace_events event ON event.id = approval.event_id
+      LEFT JOIN product_implementations implementation ON implementation.id = approval.implementation_id
+      WHERE approval.workspace_id = $1
+        AND approval.status IN ('pending', 'approved', 'failed', 'processing')
+      ORDER BY CASE approval.status
+        WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END,
+        approval.created_at, approval.id
+      LIMIT 100
+    `).all(req.product.workspaceId);
+    return res.json({ actions });
+  });
+
+  app.post("/api/product/external-action-approvals/:actionId/decision", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.capabilities.administerWorkspace) {
+      return sendError(res, 403, "Only a workspace admin can approve external actions.");
+    }
+    const actionId = validId(req.params.actionId);
+    const decision = req.body.decision;
+    if (!actionId || !["approve", "reject"].includes(decision)) {
+      return sendError(res, 400, "Choose whether to approve or reject this external action.");
+    }
+    const result = await database.transaction(async () => {
+      const action = await database.prepare(`
+        SELECT id, implementation_id, action_type, status, last_attempted_at
+        FROM product_external_action_approvals
+        WHERE id = $1 AND workspace_id = $2
+        FOR UPDATE
+      `).get(actionId, req.product.workspaceId);
+      if (!action) return { notFound: true };
+      const staleProcessing = action.status === "processing"
+        && action.last_attempted_at
+        && Date.parse(action.last_attempted_at) <= Date.now() - 10 * 60 * 1000;
+      if (!["pending", "failed"].includes(action.status) && !staleProcessing) {
+        return { conflict: action.status };
+      }
+      const nextStatus = decision === "approve" ? "approved" : "rejected";
+      await database.prepare(`
+        UPDATE product_external_action_approvals
+        SET status = $1, decided_by = $2, decided_at = CURRENT_TIMESTAMP,
+          last_error = CASE WHEN $1 = 'approved' THEN '' ELSE last_error END,
+          processed_at = NULL
+        WHERE id = $3 AND workspace_id = $4
+      `).run(nextStatus, req.product.userId, actionId, req.product.workspaceId);
+      await writeAuditLog({
+        workspaceId: req.product.workspaceId,
+        implementationId: action.implementation_id,
+        actorId: `user:${req.product.userId}`,
+        actorEmail: req.product.email,
+        ipAddress: req.ip,
+        action: decision === "approve" ? "external_action.approved" : "external_action.rejected",
+        diff: { approvalId: actionId, actionType: action.action_type, previousStatus: action.status }
+      });
+      return { status: nextStatus, actionType: action.action_type };
+    });
+    if (result.notFound) return sendError(res, 404, "External action not found.");
+    if (result.conflict) {
+      return sendError(res, 409, "This action is no longer waiting for a decision.");
+    }
+    return res.json({ status: result.status, actionType: result.actionType });
   });
 
   app.post("/api/product/notification-delivery/:eventId/retry", sameOrigin, requireSession, async (req, res) => {

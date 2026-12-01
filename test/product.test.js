@@ -189,6 +189,7 @@ before(async () => {
       AUTH_EMAIL_API_URL: `http://127.0.0.1:${emailPort}/emails`,
       MALWARE_SCANNER_URL: `http://127.0.0.1:${malwareScannerPort}/scan`,
       MALWARE_SCANNER_TOKEN: malwareScannerToken,
+      NOTIFICATIONS_CRON_SECRET: "test-notifications-cron-secret",
       INQUIRY_NOTIFICATION_EMAIL: "relayautomations@gmail.com",
       OPENAI_API_KEY: "",
       OPENAI_MODEL: "",
@@ -202,7 +203,7 @@ before(async () => {
   });
   await waitForServer();
   const initializedMigration = await testQuery("SELECT version FROM relay_schema_migrations");
-  assert.deepEqual(initializedMigration.rows.map((row) => row.version), Array.from({ length: 19 }, (_, index) => index + 1));
+  assert.deepEqual(initializedMigration.rows.map((row) => row.version), Array.from({ length: 20 }, (_, index) => index + 1));
   const removedHelpConsentTable = await testQuery("SELECT to_regclass('product_help_consents') AS relation");
   assert.equal(removedHelpConsentTable.rows[0].relation, null);
 });
@@ -496,6 +497,71 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   `, [ownerAccount.workspace.id]);
   assert.equal(retryAudit.rowCount, 1);
   await testQuery("DELETE FROM product_workspace_events WHERE id = $1", [failedDelivery.rows[0].id]);
+  const approvalEvent = await testQuery(`
+    INSERT INTO product_workspace_events (event_key, workspace_id, event_type, payload)
+    VALUES ($1, $2, 'task.updated', '{}'::jsonb)
+    RETURNING id
+  `, [`test-action-approval:${Date.now()}`, ownerAccount.workspace.id]);
+  const emailApproval = await testQuery(`
+    INSERT INTO product_external_action_approvals
+      (workspace_id, event_id, action_type, payload)
+    VALUES ($1, $2, 'email.send', $3::jsonb)
+    RETURNING id
+  `, [
+    ownerAccount.workspace.id,
+    approvalEvent.rows[0].id,
+    JSON.stringify({ to: ["customer@relaytest.example"], subject: "Review this", text: "Approval required." })
+  ]);
+  const slackApproval = await testQuery(`
+    INSERT INTO product_external_action_approvals
+      (workspace_id, event_id, action_type, payload)
+    VALUES ($1, $2, 'slack.send', $3::jsonb)
+    RETURNING id
+  `, [ownerAccount.workspace.id, approvalEvent.rows[0].id, JSON.stringify({ message: "Review this" })]);
+  const emailsBeforeApproval = emailMessages.length;
+  const firstWorkerRun = await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(firstWorkerRun.response.status, 200);
+  assert.equal(emailMessages.length, emailsBeforeApproval, "pending external actions must not be sent by the worker");
+  const approvals = await request("/api/product/external-action-approvals", { cookie: ownerCookie });
+  assert.equal(approvals.response.status, 200);
+  assert.equal(approvals.data.actions.find((action) => action.id === emailApproval.rows[0].id).payload.text, "Approval required.");
+  assert.equal((await request("/api/product/external-action-approvals", { cookie: teammateCookie })).response.status, 403);
+  const contributorDecision = await request(
+    `/api/product/external-action-approvals/${emailApproval.rows[0].id}/decision`,
+    { method: "POST", cookie: teammateCookie, body: { decision: "approve" } }
+  );
+  assert.equal(contributorDecision.response.status, 403);
+  const approvedAction = await request(
+    `/api/product/external-action-approvals/${emailApproval.rows[0].id}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "approve" } }
+  );
+  assert.equal(approvedAction.response.status, 200);
+  assert.equal(approvedAction.data.status, "approved");
+  const secondWorkerRun = await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(secondWorkerRun.response.status, 200);
+  assert.equal(emailMessages.length, emailsBeforeApproval + 1);
+  assert.equal(emailMessages.at(-1).subject, "Review this");
+  const sentApproval = await testQuery(`
+    SELECT status FROM product_external_action_approvals WHERE id = $1
+  `, [emailApproval.rows[0].id]);
+  assert.equal(sentApproval.rows[0].status, "sent");
+  assert.equal((await request(
+    `/api/product/external-action-approvals/${emailApproval.rows[0].id}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "approve" } }
+  )).response.status, 409);
+  const rejectedAction = await request(
+    `/api/product/external-action-approvals/${slackApproval.rows[0].id}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "reject" } }
+  );
+  assert.equal(rejectedAction.response.status, 200);
+  assert.equal(rejectedAction.data.status, "rejected");
+  await testQuery("DELETE FROM product_workspace_events WHERE id = $1", [approvalEvent.rows[0].id]);
   const teamWorkspace = await request("/api/product/workspace", { cookie: ownerCookie });
   assert.equal(teamWorkspace.data.members.length, 2);
   assert.equal(teamWorkspace.data.invites.length, 0);

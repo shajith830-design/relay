@@ -26,6 +26,8 @@ test("P1 product endpoints are registered as top-level routes", () => {
     ["delete", "/api/product/integrations/:provider"],
     ["post", "/api/product/internal/process-events"],
     ["get", "/api/product/notification-delivery"],
+    ["get", "/api/product/external-action-approvals"],
+    ["post", "/api/product/external-action-approvals/:actionId/decision"],
     ["post", "/api/product/notification-delivery/:eventId/retry"],
     ["get", "/api/product/portfolio.csv"],
     ["get", "/api/product/customer/:token"],

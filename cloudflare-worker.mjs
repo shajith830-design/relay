@@ -19,6 +19,7 @@ import phaseThreeCsvValidationMigration from "./migrations/016_phase3_csv_valida
 import enterpriseOperationsMigration from "./migrations/017_enterprise_operations.sql";
 import enterpriseIntegrationsMigration from "./migrations/018_enterprise_integrations.sql";
 import stageGatedApprovalsMigration from "./migrations/019_stage_gated_approvals.sql";
+import externalActionApprovalsMigration from "./migrations/020_external_action_approvals.sql";
 
 const backendPaths = [
   "/api",
@@ -79,7 +80,8 @@ async function getBackendHandler(env) {
     "016_phase3_csv_validation.sql": phaseThreeCsvValidationMigration,
     "017_enterprise_operations.sql": enterpriseOperationsMigration,
     "018_enterprise_integrations.sql": enterpriseIntegrationsMigration,
-    "019_stage_gated_approvals.sql": stageGatedApprovalsMigration
+    "019_stage_gated_approvals.sql": stageGatedApprovalsMigration,
+    "020_external_action_approvals.sql": externalActionApprovalsMigration
   };
 
   handlerPromise ??= (async () => {

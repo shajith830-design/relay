@@ -40,7 +40,8 @@ const state = {
   activeTimeTimer: null,
   auditLogEvents: [],
   auditLogCursor: null,
-  notificationDeliveryEvents: []
+  notificationDeliveryEvents: [],
+  externalActionApprovals: []
 };
 const TASK_TIMER_STORAGE_KEY = "relay-task-time-timer";
 const dirtyScopes = new Map();
@@ -884,6 +885,9 @@ function setView(name) {
     loadAuditLogs(false).catch(showError);
     loadNotificationDelivery().catch(showError);
   }
+  if (name === "settings" && state.data.capabilities?.administerWorkspace && !isWorkspaceDemo) {
+    loadExternalActionApprovals().catch(showError);
+  }
   if (name === "financials") loadFinancialDashboard().catch(showError);
   return true;
 }
@@ -1715,6 +1719,51 @@ function renderNotificationDelivery() {
     : '<p class="empty-state">No notification delivery failures or retried events.</p>';
 }
 
+function renderExternalActionApprovals() {
+  const container = document.getElementById("external-action-approval-list");
+  if (!container) return;
+  const canApprove = state.data.capabilities?.administerWorkspace === true;
+  container.innerHTML = state.externalActionApprovals.length
+    ? state.externalActionApprovals.map((action) => {
+      const payload = action.payload || {};
+      const staleProcessing = action.status === "processing" && action.last_attempted_at
+        && Date.parse(action.last_attempted_at) <= Date.now() - 10 * 60 * 1000;
+      const canDecide = canApprove && (
+        action.status === "pending" || action.status === "failed" || staleProcessing
+      );
+      const preview = action.action_type === "email.send"
+        ? `<p><strong>To:</strong> ${escapeHtml(Array.isArray(payload.to) ? payload.to.join(", ") : "")}</p>
+          <p><strong>Subject:</strong> ${escapeHtml(payload.subject)}</p><pre>${escapeHtml(payload.text)}</pre>`
+        : action.action_type === "slack.send"
+          ? `<pre>${escapeHtml(payload.message)}</pre>`
+          : `<p><strong>Target:</strong> ${payload.dealId ? `Update HubSpot deal ${escapeHtml(payload.dealId)}` : "Create a HubSpot deal"}</p>
+            <pre>${escapeHtml(JSON.stringify(payload.properties || {}, null, 2))}</pre>`;
+      const retryWarning = action.status === "failed" || staleProcessing
+        ? "<p class=\"status\">The previous attempt may have reached the destination. Check before approving a retry.</p>"
+        : "";
+      const stateDescription = action.status === "approved"
+        ? "<small>Approved and waiting for Relay to send.</small>"
+        : action.status === "processing" && !staleProcessing
+          ? "<small>Relay is processing this approved action.</small>"
+          : "";
+      return `<article class="list-row">
+        <div>
+          <strong>${escapeHtml(action.action_type)} · ${escapeHtml(action.status)}</strong>
+          <small>${escapeHtml(action.customer_name || "Workspace event")} · ${escapeHtml(action.event_type)} · ${escapeHtml(action.created_at)}</small>
+          ${stateDescription}
+          ${action.last_error ? `<small>${escapeHtml(action.last_error)}</small>` : ""}
+          ${retryWarning}
+          <details><summary>Review exact action</summary>${preview}</details>
+        </div>
+        ${canDecide ? `<div class="action-buttons">
+          <button class="button primary" type="button" data-external-action-decision="${action.id}" data-decision="approve">${action.status === "pending" ? "Approve & send" : "Approve retry"}</button>
+          <button class="button secondary" type="button" data-external-action-decision="${action.id}" data-decision="reject">Reject</button>
+        </div>` : ""}
+      </article>`;
+    }).join("")
+    : '<p class="empty-state">No external actions are waiting for review.</p>';
+}
+
 async function loadAuditLogs(append = false) {
   if (isWorkspaceDemo || !state.data.capabilities?.viewAuditLogs) return;
   if (!append) {
@@ -1734,6 +1783,13 @@ async function loadNotificationDelivery() {
   const { events } = await api("/api/product/notification-delivery");
   state.notificationDeliveryEvents = events;
   renderNotificationDelivery();
+}
+
+async function loadExternalActionApprovals() {
+  if (isWorkspaceDemo || !state.data.capabilities?.administerWorkspace) return;
+  const { actions } = await api("/api/product/external-action-approvals");
+  state.externalActionApprovals = actions;
+  renderExternalActionApprovals();
 }
 
 function renderFinancialDashboard() {
@@ -2609,6 +2665,25 @@ document.getElementById("load-more-audit-logs").addEventListener("click", () => 
 });
 document.getElementById("refresh-notification-delivery").addEventListener("click", () => {
   loadNotificationDelivery().catch(showError);
+});
+document.getElementById("refresh-external-action-approvals").addEventListener("click", () => {
+  loadExternalActionApprovals().catch(showError);
+});
+document.getElementById("external-action-approval-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-external-action-decision]");
+  if (!button || !state.data.capabilities?.administerWorkspace) return;
+  button.disabled = true;
+  try {
+    await api(`/api/product/external-action-approvals/${button.dataset.externalActionDecision}/decision`, {
+      method: "POST",
+      body: { decision: button.dataset.decision }
+    });
+    await loadExternalActionApprovals();
+    showToast(button.dataset.decision === "approve" ? "External action approved." : "External action rejected.");
+  } catch (error) {
+    button.disabled = false;
+    showError(error);
+  }
 });
 document.getElementById("notification-delivery-list").addEventListener("click", async (event) => {
   const button = event.target.closest("[data-retry-notification]");

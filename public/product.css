@@ -371,6 +371,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .list-row small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
 .list-row button { flex: 0 0 auto; }
 .list-row.selected { border-color: var(--blue); background: var(--accent-soft); }
+#external-action-approval-list .list-row { align-items: flex-start; }
+#external-action-approval-list .list-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+#external-action-approval-list pre { max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#external-action-approval-list details { margin-top: 8px; font-size: 11px; }
+#external-action-approval-list summary { cursor: pointer; font-weight: 700; }
+#external-action-approval-list .action-buttons { display: flex; flex-wrap: wrap; gap: 7px; }
 .empty-state { border: 1px dashed var(--input-border); border-radius: 9px; padding: 18px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .step-list { display: grid; gap: 9px; }
 .step-card { display: grid; min-width: 0; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: start; gap: 11px; border: 1px solid var(--line); border-radius: 8px; padding: 14px; background: var(--surface); overflow-wrap: anywhere; }
@@ -696,6 +702,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .process-action-bar { align-items: stretch; flex-direction: column; }
   .process-action-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .process-action-buttons .button { width: 100%; padding-inline: 9px; font-size: 11px; }
+  #external-action-approval-list .list-row { flex-direction: column; align-items: stretch; }
+  #external-action-approval-list .action-buttons { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #external-action-approval-list .action-buttons .button { width: 100%; min-width: 0; padding-inline: 8px; font-size: 11px; }
   .process-list-card { grid-template-columns: minmax(0, 1fr) auto; }
   .welcome-card .button { align-self: flex-start; }
   .metric-grid { gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
