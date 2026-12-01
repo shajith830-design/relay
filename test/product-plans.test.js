@@ -50,14 +50,20 @@ test("pricing and workspace controls state the implemented plan boundaries", () 
 
   assert.match(pricing, /Ordered tasks, owners, prerequisites, and stage gates<\/th><td>Included<\/td><td>Included<\/td><td>Included/);
   assert.match(pricing, /Critical-path shifts and change-order task locks<\/th><td>—<\/td><td>Included<\/td><td>Included/);
-  assert.match(pricing, /Task-level time and financial controls<\/th><td>—<\/td><td>—<\/td><td>Included/);
+  assert.match(pricing, /Time tracking, budget controls, and margin reporting<\/th><td>—<\/td><td>—<\/td><td>Included/);
+  assert.match(pricing, /Financial review insights and directional budget forecasts<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
+  assert.match(pricing, /Evidence-based work queue and internal operations report<\/th><td>Included<\/td><td>Included<\/td><td>Included/);
+  assert.match(pricing, /Launch-readiness evidence review<\/th><td>Included<\/td><td>Included<\/td><td>Included/);
+  assert.match(pricing, /History-based template recommendations<\/th><td>Included<\/td><td>Included<\/td><td>Included/);
   assert.match(pricing, /Template revision history and restore<\/th><td>—<\/td><td>Included<\/td><td>Included/);
   assert.match(pricing, /HubSpot handoff and Slack alerts<\/th><td>—<\/td><td>Included\*<\/td><td>Included\*/);
   assert.match(pricing, /Validated CSV\/XLSX task uploads<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
   assert.match(pricing, /Salesforce SKU-to-template handoff<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
   assert.match(pricing, /Jira Cloud and Linear engineering issue sync<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
   assert.match(pricing, /configured provider accounts and credentials, and scheduled processing/i);
-  assert.match(pricing, /limited to scoped delegates on customer-visible tasks with a validation schema, and require configured malware scanning/i);
+  assert.match(pricing, /wait for workspace-admin approval before delivery/i);
+  assert.match(pricing, /logged activity in at least two distinct weeks/i);
+  assert.match(pricing, /limited to scoped delegates on customer-visible tasks with a validation schema and configured malware scanning/i);
   assert.doesNotMatch(pricing, /Most popular|Support arrangements/i);
   assert.match(product, /data-plan-feature="financialProtection"/);
   assert.match(admin, /Custom: agreed member and implementation limits, unlimited templates/);

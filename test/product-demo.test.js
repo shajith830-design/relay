@@ -360,6 +360,8 @@ test("marketing pages expose the sample demo and disclose current product bounda
   assert.match(aboutPage, /B2B SaaS customer onboarding workspace/i);
   assert.match(homePage, /Every onboarding handoff, with a clear next step/i);
   assert.match(homePage, /Review launch readiness/);
+  assert.match(homePage, /work queue ranks saved blockers, prerequisites, due dates, and launch targets/i);
+  assert.match(homePage, /workspace-admin approval before sending/i);
   assert.match(homePage, /Explore the sample workspace/);
   assert.doesNotMatch(homePage, /Signed 24 days ago|delay-estimator|nudge-writer|calm-range|relay-product-tour/);
   assert.doesNotMatch(homePage, /home-flow-layout|home-cta-actions|guided-demo-link/);
@@ -413,13 +415,16 @@ test("marketing pages expose the sample demo and disclose current product bounda
   assert.match(demoPage, /Taking you to the Contact page/);
   assert.match(solutionsPage, /newly matching Closed Won deals.*one Relay implementation per deal/i);
   assert.match(solutionsPage, /Links can be revoked and expire/i);
+  assert.match(solutionsPage, /suggest a template from exact customer history or workspace usage/i);
+  assert.match(solutionsPage, /work queue ranks recorded blockers, prerequisites, due dates, and launch targets/i);
+  assert.match(solutionsPage, /wait for workspace-admin approval before delivery/i);
   assert.doesNotMatch([aboutPage, solutionsPage].join("\n"), /Salesforce|Microsoft Teams|Jira|Linear|Asana/i);
   assert.match(pricingPage, /Salesforce SKU-to-template handoff<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
   assert.match(pricingPage, /Jira Cloud and Linear engineering issue sync<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
   assert.match([homePage, solutionsPage].join("\n"), /portfolio health/i);
   assert.match([homePage, solutionsPage].join("\n"), /CSV/i);
   assert.match([homePage, solutionsPage].join("\n"), /daily reminders/i);
-  assert.match(solutionsPage, /private portal/i);
+  assert.match(solutionsPage, /private customer portal/i);
   assert.match(pricingPage, /Validated CSV\/XLSX task uploads/);
   assert.doesNotMatch(pricingPage, /PDF, PNG, or JPG files/i);
   assert.doesNotMatch(pricingPage, /after (?:provider|email|scanner) setup|requires? provider setup|scheduled processing setup/i);
@@ -429,6 +434,11 @@ test("marketing pages expose the sample demo and disclose current product bounda
   assert.match(pricingPage, /₹3,999/);
   assert.match(pricingPage, /5 active implementations/);
   assert.match(pricingPage, /template revision history and restore/i);
+  assert.match(pricingPage, /Evidence-based work queue and internal operations report/);
+  assert.match(pricingPage, /Launch-readiness evidence review/);
+  assert.match(pricingPage, /Financial review insights and directional budget forecasts<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
+  assert.match(pricingPage, /logged activity in at least two distinct weeks/i);
+  assert.match(aboutPage, /Review before an action leaves the workspace/i);
   assert.match(pricingPage, /before applicable taxes/i);
   assert.match(pricingPage, /class="plan-grid"/);
   assert.match(pricingPage, /class="plan-comparison"/);
@@ -436,7 +446,7 @@ test("marketing pages expose the sample demo and disclose current product bounda
   assert.match(pricingPage, /HubSpot handoff and Slack alerts<\/th><td>—<\/td><td>Included\*<\/td><td>Included\*/);
   assert.match(pricingPage, /Validated CSV\/XLSX task uploads<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
   assert.match(pricingPage, /configured provider accounts and credentials, and scheduled processing/i);
-  assert.match(pricingPage, /limited to scoped delegates on customer-visible tasks with a validation schema, and require configured malware scanning/i);
+  assert.match(pricingPage, /limited to scoped delegates on customer-visible tasks with a validation schema and configured malware scanning/i);
   assert.match(pricingPage, /does not generate invoices or process payments/i);
   assert.match(readFileSync(path.join(publicDir, "relay-motion.js"), "utf8"), /\.plan-card/);
 });
