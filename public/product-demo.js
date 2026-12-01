@@ -122,7 +122,7 @@
       stage_gate_status: "configuration",
       financialPlan: { budget_amount: 12000, forecast_amount: 12000, actual_cost: 4200, invoice_status: "draft", invoice_reference: "SAMPLE-INV-100", margin_note: "Status and reference are fictional planning fields; Relay does not generate or send invoices." },
       timeEntries: [
-        { id: 9051, task_id: 9041, minutes: 3600, billable: false, work_date: dateOffset(-1), note: "Sample setup and validation", user_email: "teammate@demo.invalid", internal_cost_rate_snapshot: 70, client_bill_rate_snapshot: 150, labor_cost: 4200, logged_at: new Date().toISOString() }
+        { id: 9051, task_id: 9041, minutes: 3600, billable: false, work_date: dateOffset(-1), note: "Sample setup and validation", user_id: memberId, user_email: "teammate@demo.invalid", internal_cost_rate_snapshot: 70, client_bill_rate_snapshot: 150, labor_cost: 4200, logged_at: new Date().toISOString() }
       ],
       approvals: [],
       calendarEvents: [],
@@ -197,6 +197,35 @@
     };
   }
 
+  function demoCapacityForecasts() {
+    const now = new Date();
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const currentWeek = new Date(today);
+    currentWeek.setUTCDate(currentWeek.getUTCDate() - (currentWeek.getUTCDay() + 6) % 7);
+    const currentWeekStart = currentWeek.toISOString().slice(0, 10);
+    const historyStart = currentWeek.getTime() - 4 * 7 * 24 * 60 * 60 * 1000;
+    const weeklyTotals = new Map();
+    for (const implementation of data.implementations.filter((item) => !item.archived_at)) {
+      for (const entry of implementation.timeEntries || []) {
+        if (!entry.user_id || !entry.work_date) continue;
+        const workDate = new Date(`${String(entry.work_date).slice(0, 10)}T00:00:00.000Z`);
+        if (!Number.isFinite(workDate.getTime())) continue;
+        const week = new Date(Date.UTC(workDate.getUTCFullYear(), workDate.getUTCMonth(), workDate.getUTCDate()));
+        week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
+        if (week.getTime() < historyStart || week.getTime() >= currentWeek.getTime()) continue;
+        const key = `${entry.user_id}:${week.toISOString().slice(0, 10)}`;
+        weeklyTotals.set(key, (weeklyTotals.get(key) || 0) + Number(entry.minutes || 0));
+      }
+    }
+    const weeklyTime = [...weeklyTotals.entries()].map(([key, minutes]) => {
+      const [user_id, week_start] = key.split(":");
+      return { user_id, week_start, minutes };
+    });
+    return window.RelayFinancialOperations.forecastCapacityPlans(
+      data.capacityPlans || [], weeklyTime, currentWeekStart
+    );
+  }
+
   function demoPortfolioMargins() {
     const projects = data.implementations.filter((implementation) => !implementation.archived_at).map((implementation) => {
       const approvedChangeOrders = (implementation.changeOrders || []).filter((order) => order.status === "approved");
@@ -231,6 +260,9 @@
         }
       }
       const grossProfit = contractValue - deliveryCost;
+      const unpricedMinutes = (implementation.timeEntries || []).reduce(
+        (total, entry) => total + (entry.rate_snapshot_present === false ? Number(entry.minutes || 0) : 0), 0
+      );
       return {
         id: implementation.id,
         customer_name: implementation.customer_name,
@@ -243,8 +275,10 @@
         gross_profit: grossProfit,
         gross_margin_pct: contractValue > 0 ? grossProfit / contractValue * 100 : 0,
         logged_minutes: (implementation.timeEntries || []).reduce((total, entry) => total + Number(entry.minutes || 0), 0),
+        unpriced_minutes: unpricedMinutes,
         burn_pct: calculateDemoBurn(implementation),
-        unbilled_overage_leakage: overageLeakage
+        unbilled_overage_leakage: overageLeakage,
+        budget_forecast: window.RelayFinancialOperations.forecastBudgetBurn(implementation, implementation.timeEntries || [])
       };
     });
     const revenue = projects.reduce((total, project) => total + project.contract_value, 0);
@@ -255,10 +289,12 @@
         total_delivery_cost: projects.reduce((total, project) => total + project.delivery_cost, 0),
         average_gross_margin_pct: marginProjects.length
           ? marginProjects.reduce((total, project) => total + project.gross_margin_pct, 0) / marginProjects.length : 0,
+        unpriced_minutes: projects.reduce((total, project) => total + project.unpriced_minutes, 0),
         total_unbilled_overage_leakage: projects.reduce((total, project) => total + project.unbilled_overage_leakage, 0)
       },
       projects,
-      alerts: []
+      alerts: [],
+      insights: window.RelayFinancialOperations.buildFinancialReviewInsights(projects)
     };
   }
 
@@ -395,7 +431,7 @@
       }),
       notificationSettings: clone(data.notificationSettings),
       integrations: clone(data.integrations),
-      capacityPlans: clone(data.capacityPlans || []),
+      capacityPlans: clone(demoCapacityForecasts()),
       role: "owner",
       capabilities: {
         administerWorkspace: true,

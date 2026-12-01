@@ -1,5 +1,11 @@
 "use strict";
 
+const {
+  buildFinancialReviewInsights,
+  forecastBudgetBurn,
+  forecastCapacityPlans
+} = require("./public/financial-operations");
+
 const BURN_THRESHOLDS = [75, 90, 100];
 
 function calculateBurn({ budgetType, budgetLimit, loggedMinutes, deliveryCost }) {
@@ -102,5 +108,8 @@ module.exports = {
   calculateBurn,
   thresholdsCrossed,
   calculateProjectFinancials,
-  summarizePortfolio
+  summarizePortfolio,
+  buildFinancialReviewInsights,
+  forecastBudgetBurn,
+  forecastCapacityPlans
 };

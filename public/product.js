@@ -1701,8 +1701,28 @@ function renderAutomationAndCapacity() {
         `<option value="${member.id}">${escapeHtml(member.email)}</option>`).join("");
   }
   const capacity = state.data.capacityPlans || [];
+  const capacityForecastText = (forecast) => {
+    if (!forecast) return "Forecasting requires plan access to time tracking.";
+    if (forecast.status === "past") return "Past capacity plan.";
+    if (forecast.status === "beyond_horizon") return "Forecast is limited to the next four weeks.";
+    if (forecast.status === "insufficient_data") {
+      return `Need tracked time in at least two of the last ${forecast.history_weeks} complete weeks for a useful forecast.`;
+    }
+    if (forecast.status === "no_capacity") return "No recent logged workload; review the planned capacity.";
+    const hours = (Number(forecast.average_weekly_minutes) / 60).toFixed(1);
+    const availableHours = (Number(forecast.available_minutes) / 60).toFixed(1);
+    const utilization = forecast.utilization_pct !== null && Number.isFinite(Number(forecast.utilization_pct))
+      ? `${Number(forecast.utilization_pct).toFixed(1)}%` : "above planned capacity";
+    if (forecast.status === "over_capacity") {
+      return `Recent logged-week pace (${forecast.active_weeks} active weeks): ${hours}h / ${availableHours}h per week (${utilization}). Review workload or capacity.`;
+    }
+    if (forecast.status === "near_capacity") {
+      return `Recent logged-week pace (${forecast.active_weeks} active weeks): ${hours}h / ${availableHours}h per week (${utilization}). Near planned capacity; review upcoming work.`;
+    }
+    return `Recent logged-week pace (${forecast.active_weeks} active weeks): ${hours}h / ${availableHours}h per week (${utilization}); within planned capacity.`;
+  };
   const summary = [
-    ...capacity.slice(0, 10).map((plan) => `<article class="list-row"><div><strong>${escapeHtml(plan.user_email)}</strong><small>${escapeHtml(plan.week_start)} · ${Math.round(plan.available_minutes / 60)} hours available</small></div></article>`)
+    ...capacity.slice(0, 10).map((plan) => `<article class="list-row"><div><strong>${escapeHtml(plan.user_email)}</strong><small>${escapeHtml(plan.week_start)} · ${Math.round(plan.available_minutes / 60)} hours available</small><small>${escapeHtml(capacityForecastText(plan.forecast))}</small></div></article>`)
   ];
   const container = document.getElementById("automation-capacity-summary");
   if (container) container.innerHTML = summary.length ? summary.join("") : '<p class="muted">No capacity plans yet.</p>';
@@ -1904,8 +1924,11 @@ function renderFinancialDashboard() {
   const filter = document.getElementById("financial-risk-filter").value;
   const sortBy = document.getElementById("financial-sort").value;
   const projects = dashboard.projects.filter((project) => {
+    const forecastBurn = project.budget_forecast?.status === "available"
+      ? Number(project.budget_forecast.projected_burn_pct) : 0;
     const atRisk = project.gross_margin_pct < 0 || project.gross_margin_pct < 20
-      || project.burn_pct >= 90 || project.unbilled_overage_leakage > 0 || project.unpriced_minutes > 0;
+      || project.burn_pct >= 90 || forecastBurn >= 90
+      || project.unbilled_overage_leakage > 0 || project.unpriced_minutes > 0;
     return filter === "all" || (filter === "at-risk" ? atRisk : !atRisk);
   }).sort((left, right) => {
     const key = { margin: "gross_margin_pct", profit: "gross_profit", revenue: "contract_value", cost: "delivery_cost" }[sortBy];
@@ -1913,16 +1936,22 @@ function renderFinancialDashboard() {
   });
   document.getElementById("financial-project-table").innerHTML = projects.length ? `
     <table class="data-table financial-table">
-      <thead><tr><th>Implementation</th><th>Contract value</th><th>Delivery cost</th><th>Gross profit</th><th>Margin</th><th>Budget burn</th><th>Unpriced time</th><th>Overage leakage</th><th>Next step</th></tr></thead>
+      <thead><tr><th>Implementation</th><th>Contract value</th><th>Delivery cost</th><th>Gross profit</th><th>Margin</th><th>Budget burn</th><th>Forecast at launch</th><th>Unpriced time</th><th>Overage leakage</th><th>Next step</th></tr></thead>
       <tbody>${projects.map((project) => {
+        const forecast = project.budget_forecast || {};
         const atRisk = project.gross_margin_pct < 0 || project.gross_margin_pct < 20
-          || project.burn_pct >= 90 || project.unbilled_overage_leakage > 0 || project.unpriced_minutes > 0;
+          || project.burn_pct >= 90
+          || (forecast.status === "available" && forecast.projected_burn_pct >= 90)
+          || project.unbilled_overage_leakage > 0 || project.unpriced_minutes > 0;
         const burn = project.burn_pct === null ? "—" : `${Number(project.burn_pct).toFixed(1)}%`;
+        const forecastBurn = forecast.status === "available"
+          ? `${Number(forecast.projected_burn_pct).toFixed(1)}%`
+          : forecast.status === "insufficient_data" ? "Need 2 logged weeks" : "Unavailable";
         return `<tr class="${atRisk ? "financial-risk-row" : ""}">
           <th scope="row">${escapeHtml(project.customer_name)}</th>
           <td>${formatMoney(project.contract_value)}</td><td>${formatMoney(project.delivery_cost)}</td>
           <td>${formatMoney(project.gross_profit)}</td><td>${Number(project.gross_margin_pct).toFixed(1)}%</td>
-          <td>${burn}</td><td>${(Number(project.unpriced_minutes || 0) / 60).toFixed(1)}h</td>
+          <td>${burn}</td><td>${escapeHtml(forecastBurn)}</td><td>${(Number(project.unpriced_minutes || 0) / 60).toFixed(1)}h</td>
           <td>${formatMoney(project.unbilled_overage_leakage)}</td>
           <td><div class="button-row"><button class="text-button" type="button" data-financial-open="${project.id}">Open</button>
           <button class="text-button" type="button" data-financial-change-order="${project.id}">Create change order</button></div></td>
@@ -1932,6 +1961,14 @@ function renderFinancialDashboard() {
   document.getElementById("financial-alerts").innerHTML = dashboard.alerts.length
     ? dashboard.alerts.map((alert) => `<article class="list-row"><div><strong>${escapeHtml(alert.payload.severity)} · ${escapeHtml(alert.payload.customerName)}</strong><small>${escapeHtml(alert.payload.burnPercent)}% burn · ${escapeHtml(alert.created_at)} · ${escapeHtml(alert.status)}</small></div><button class="text-button" type="button" data-financial-open="${alert.implementation_id}">Open implementation</button></article>`).join("")
     : '<p class="muted">No budget alerts have been triggered.</p>';
+  const insights = dashboard.insights
+    || window.RelayFinancialOperations.buildFinancialReviewInsights(dashboard.projects);
+  document.getElementById("financial-insights").innerHTML = insights.length
+    ? insights.map((insight) => `<article class="list-row">
+        <div><strong>${escapeHtml(insight.severity)} · ${escapeHtml(insight.customer_name)}</strong><small>${escapeHtml(insight.message)}</small></div>
+        <button class="text-button" type="button" data-financial-open="${insight.implementation_id}">Review implementation</button>
+      </article>`).join("")
+    : '<p class="muted">No financial review flags were generated from the available records.</p>';
 }
 
 async function loadFinancialDashboard() {
@@ -2927,27 +2964,6 @@ document.getElementById("notification-settings-form").addEventListener("submit",
         reminderDaysBefore: Number(document.getElementById("notifications-reminder-days").value)
       }
     });
-
-    document.getElementById("capacity-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const status = document.getElementById("capacity-status");
-      try {
-        await api("/api/product/capacity-plans", {
-          method: "POST",
-          body: {
-            userId: document.getElementById("capacity-user").value,
-            weekStart: document.getElementById("capacity-week").value,
-            availableMinutes: Number(document.getElementById("capacity-minutes").value),
-            capacityNote: document.getElementById("capacity-note").value
-          }
-        });
-        await refreshWorkspace();
-        status.textContent = "Capacity plan saved.";
-      } catch (error) {
-        status.textContent = error.message;
-      }
-    });
-
     state.data.notificationSettings = {
       email_enabled: settings.emailEnabled,
       reminder_days_before: settings.reminderDaysBefore
@@ -2957,6 +2973,26 @@ document.getElementById("notification-settings-form").addEventListener("submit",
     if (activeSubmissionForm === form) activeSubmissionForm = null;
     finishForm(form, error.message);
     status.setAttribute("role", "alert");
+  }
+});
+
+document.getElementById("capacity-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = document.getElementById("capacity-status");
+  try {
+    await api("/api/product/capacity-plans", {
+      method: "POST",
+      body: {
+        userId: document.getElementById("capacity-user").value,
+        weekStart: document.getElementById("capacity-week").value,
+        availableMinutes: Number(document.getElementById("capacity-minutes").value),
+        capacityNote: document.getElementById("capacity-note").value
+      }
+    });
+    await refreshWorkspace();
+    status.textContent = "Capacity plan saved.";
+  } catch (error) {
+    status.textContent = error.message;
   }
 });
 

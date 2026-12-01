@@ -5,6 +5,9 @@ const { test } = require("node:test");
 const {
   calculateBurn,
   calculateProjectFinancials,
+  buildFinancialReviewInsights,
+  forecastBudgetBurn,
+  forecastCapacityPlans,
   summarizePortfolio,
   thresholdsCrossed
 } = require("../financial-protection");
@@ -91,4 +94,99 @@ test("portfolio KPIs total costs and revenue and average only projects with reve
     unpriced_minutes: 180,
     total_unbilled_overage_leakage: 30
   });
+});
+
+test("budget forecast projects recent burn to launch without estimating missing rate history", () => {
+  const asOf = new Date("2026-04-15T12:00:00.000Z");
+  const fixedHours = forecastBudgetBurn({
+    budget_type: "fixed_hours",
+    budget_limit: 160,
+    target_launch_date: "2026-04-29"
+  }, [
+    { minutes: 2400, logged_at: "2026-04-01T10:00:00.000Z" },
+    { minutes: 2400, logged_at: "2026-04-08T10:00:00.000Z" },
+    { minutes: 2400, logged_at: "2026-03-01T10:00:00.000Z" }
+  ], asOf);
+
+  assert.equal(fixedHours.status, "available");
+  assert.equal(fixedHours.current_usage, 120);
+  assert.equal(fixedHours.projected_usage, 160);
+  assert.equal(fixedHours.projected_burn_pct, 100);
+  assert.equal(fixedHours.days_remaining, 14);
+
+  const fixedFee = forecastBudgetBurn({
+    budget_type: "fixed_fee",
+    budget_limit: 1000,
+    target_launch_date: "2026-04-29"
+  }, [
+    { minutes: 480, internal_cost_rate_snapshot: 50, logged_at: "2026-04-01T10:00:00.000Z" },
+    { minutes: 480, internal_cost_rate_snapshot: 50, logged_at: "2026-04-08T10:00:00.000Z" },
+    { minutes: 600, internal_cost_rate_snapshot: 0, rate_snapshot_present: false, logged_at: "2026-04-02T10:00:00.000Z" }
+  ], asOf);
+
+  assert.equal(fixedFee.status, "available");
+  assert.equal(fixedFee.current_usage, 800);
+  assert.equal(fixedFee.projected_usage, 1200);
+
+  assert.equal(forecastBudgetBurn({
+    budget_type: "fixed_fee",
+    budget_limit: 1000,
+    target_launch_date: "2026-04-29"
+  }, [
+    { minutes: 600, rate_snapshot_present: false, logged_at: "2026-04-02T10:00:00.000Z" }
+  ], asOf).status, "insufficient_data");
+});
+
+test("financial review insights prioritize forecasts and flag source-data issues without changing records", () => {
+  const insights = buildFinancialReviewInsights([
+    {
+      id: 1,
+      customer_name: "Forecast Co",
+      contract_value: 10000,
+      gross_margin_pct: 40,
+      burn_pct: 80,
+      unbilled_overage_leakage: 0,
+      unpriced_minutes: 0,
+      budget_forecast: { status: "available", window_days: 28, projected_burn_pct: 105 }
+    },
+    {
+      id: 2,
+      customer_name: "Review Co",
+      contract_value: 1000,
+      gross_margin_pct: 10,
+      burn_pct: 92,
+      unbilled_overage_leakage: 50,
+      unpriced_minutes: 120,
+      budget_forecast: { status: "insufficient_data" }
+    }
+  ]);
+  assert.deepEqual(insights.map((item) => item.code).sort(), [
+    "budget_near_limit", "low_margin", "projected_budget_overrun", "unbilled_overage", "unpriced_time"
+  ]);
+  assert.equal(insights[0].code, "projected_budget_overrun");
+  assert.ok(insights.every((item) => !/automatically|auto-?adjust/i.test(item.message)));
+  assert.match(insights.find((item) => item.code === "projected_budget_overrun").message, /will not change the budget/i);
+});
+
+test("capacity forecasts need two active history weeks and flag only the plan horizon", () => {
+  const plans = [
+    { user_id: 1, week_start: "2026-02-02", available_minutes: 1800 },
+    { user_id: 2, week_start: "2026-02-09", available_minutes: 1800 },
+    { user_id: 3, week_start: "2026-03-09", available_minutes: 1800 },
+    { user_id: 1, week_start: "2026-01-26", available_minutes: 1800 }
+  ];
+  const history = [
+    { user_id: 1, week_start: "2026-01-05", minutes: 4000 },
+    { user_id: 1, week_start: "2026-01-12", minutes: 4000 },
+    { user_id: 2, week_start: "2026-01-05", minutes: 4000 },
+    { user_id: 3, week_start: "2026-01-05", minutes: 8000 },
+    { user_id: 1, week_start: "2026-02-02", minutes: 12000 }
+  ];
+  const forecasts = forecastCapacityPlans(plans, history, "2026-02-02");
+
+  assert.equal(forecasts[0].forecast.status, "over_capacity");
+  assert.equal(forecasts[0].forecast.average_weekly_minutes, 4000);
+  assert.equal(forecasts[1].forecast.status, "insufficient_data");
+  assert.equal(forecasts[2].forecast.status, "beyond_horizon");
+  assert.equal(forecasts[3].forecast.status, "past");
 });

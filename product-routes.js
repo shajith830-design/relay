@@ -41,6 +41,9 @@ const {
 const {
   calculateBurn,
   calculateProjectFinancials,
+  buildFinancialReviewInsights,
+  forecastBudgetBurn,
+  forecastCapacityPlans,
   summarizePortfolio,
   thresholdsCrossed
 } = require("./financial-protection");
@@ -2380,11 +2383,31 @@ function installProductRoutes(app, db, isProduction) {
       FROM product_workspace_integrations WHERE workspace_id = $1
       ORDER BY provider
     `).all(workspaceId));
-    const capacityPlans = await database.prepare(`
+    let capacityPlans = await database.prepare(`
       SELECT c.user_id, u.email AS user_email, c.week_start, c.available_minutes, c.capacity_note
       FROM product_capacity_plans c JOIN product_users u ON u.id = c.user_id
       WHERE c.workspace_id = $1 ORDER BY c.week_start DESC, u.email
     `).all(workspaceId);
+    if (req.product.capabilities.administerWorkspace && features.financialProtection) {
+      const [currentWeek, weeklyTime] = await Promise.all([
+        database.prepare(`
+          SELECT CURRENT_DATE - (EXTRACT(ISODOW FROM CURRENT_DATE)::integer - 1) AS week_start
+        `).get(),
+        database.prepare(`
+          SELECT t.user_id, date_trunc('week', t.work_date::date)::date AS week_start,
+            SUM(t.minutes)::integer AS minutes
+          FROM product_time_entries t
+          JOIN product_implementations i ON i.id = t.implementation_id
+            AND i.workspace_id = $1 AND i.archived_at IS NULL
+          WHERE t.work_date::date >=
+              CURRENT_DATE - (EXTRACT(ISODOW FROM CURRENT_DATE)::integer - 1) - 28
+            AND t.work_date::date <
+              CURRENT_DATE - (EXTRACT(ISODOW FROM CURRENT_DATE)::integer - 1)
+          GROUP BY t.user_id, date_trunc('week', t.work_date::date)::date
+        `).all(workspaceId)
+      ]);
+      capacityPlans = forecastCapacityPlans(capacityPlans, weeklyTime, currentWeek.week_start);
+    }
     const activeImplementationCount = await countActiveImplementations(workspaceId);
     const isContributor = req.product.role === "contributor";
     const canAdministerWorkspace = req.product.capabilities.administerWorkspace;
@@ -5322,7 +5345,7 @@ function installProductRoutes(app, db, isProduction) {
   app.get("/api/product/analytics/portfolio-margins", requireSession, async (req, res) => {
     if (!requirePlanFeature(req, res, "financialProtection", "Time tracking, budget caps, and margin reporting", "custom")) return;
     const projects = await database.prepare(`
-      SELECT id, customer_name, base_onboarding_fee, budget_type, budget_limit,
+      SELECT id, customer_name, target_launch_date, base_onboarding_fee, budget_type, budget_limit,
         hard_lock_on_exceed
       FROM product_implementations
       WHERE workspace_id = $1 AND archived_at IS NULL
@@ -5333,7 +5356,8 @@ function installProductRoutes(app, db, isProduction) {
       return res.json({
         summary: summarizePortfolio([]),
         projects: [],
-        alerts: []
+        alerts: [],
+        insights: []
       });
     }
     const [entries, approvedChangeOrders, alerts] = await Promise.all([
@@ -5372,22 +5396,27 @@ function installProductRoutes(app, db, isProduction) {
     const changeOrderTotals = new Map(approvedChangeOrders.map((row) => [
       row.implementation_id, Number(row.approved_total) || 0
     ]));
-    const rows = projects.map((project) => ({
-      id: project.id,
-      customer_name: project.customer_name,
-      budget_type: project.budget_type,
-      budget_limit: Number(project.budget_limit) || 0,
-      hard_lock_on_exceed: project.hard_lock_on_exceed,
-      ...calculateProjectFinancials(
-        project,
-        entriesByProject.get(project.id) || [],
-        changeOrderTotals.get(project.id) || 0
-      )
-    }));
+    const rows = projects.map((project) => {
+      const projectEntries = entriesByProject.get(project.id) || [];
+      return {
+        id: project.id,
+        customer_name: project.customer_name,
+        budget_type: project.budget_type,
+        budget_limit: Number(project.budget_limit) || 0,
+        hard_lock_on_exceed: project.hard_lock_on_exceed,
+        ...calculateProjectFinancials(
+          project,
+          projectEntries,
+          changeOrderTotals.get(project.id) || 0
+        ),
+        budget_forecast: forecastBudgetBurn(project, projectEntries)
+      };
+    });
     return res.json({
       summary: summarizePortfolio(rows),
       projects: rows,
-      alerts
+      alerts,
+      insights: buildFinancialReviewInsights(rows)
     });
   });
 

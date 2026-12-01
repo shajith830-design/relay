@@ -8,6 +8,7 @@ const { runInNewContext } = require("node:vm");
 const { calculateDelayEstimate, estimateEarlierTiming } = require("../public/relay-estimate.js");
 
 const governanceSource = readFileSync(path.join(__dirname, "..", "public", "implementation-governance.js"), "utf8");
+const financialOperationsSource = readFileSync(path.join(__dirname, "..", "public", "financial-operations.js"), "utf8");
 const adapterSource = readFileSync(path.join(__dirname, "..", "public", "product-demo.js"), "utf8");
 const productRoutesSource = readFileSync(path.join(__dirname, "..", "product-routes.js"), "utf8");
 

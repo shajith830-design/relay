@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="product.css">
   <script src="implementation-work-queue.js" defer></script>
   <script src="implementation-governance.js" defer></script>
+  <script src="financial-operations.js" defer></script>
   <script src="product-demo.js" defer></script>
   <script src="relay-help.js" defer></script>
   <script src="relay-justonecx.js" defer></script>
@@ -284,7 +285,7 @@
       </section>
 
       <section class="view" id="view-financials" data-plan-feature="financialProtection" data-role-capability="viewFinancials" hidden>
-        <div class="section-intro"><h2>Financial health and margin protection</h2><p>Internal-only time, budget, delivery cost, and change-order revenue across active implementations.</p></div>
+        <div class="section-intro"><h2>Financial health and margin protection</h2><p>Internal-only time, budget, delivery cost, and change-order revenue across active implementations. Directional launch forecasts use the recent 28-day burn rate and require logged activity in at least two distinct weeks.</p></div>
         <div id="financial-kpis" class="metric-grid" aria-live="polite"></div>
         <p id="financial-data-quality" class="status warning" role="status" aria-live="polite" hidden></p>
         <div class="panel">
@@ -299,6 +300,10 @@
         <div class="panel">
           <div class="panel-heading"><div><h2>Recent budget alerts</h2><p>Threshold alerts are also written to the workspace audit log and delivered through configured notifications.</p></div></div>
           <div id="financial-alerts" class="list-stack"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><h2>Financial review recommendations</h2><p>Read-only checks based on recorded time, rates, scope, and directional budget forecasts. Relay never changes financial records or makes commitments from these suggestions.</p></div></div>
+          <div id="financial-insights" class="list-stack" aria-live="polite"></div>
         </div>
       </section>
 
@@ -974,7 +979,7 @@
           <p class="appearance-status" id="appearance-status" role="status" aria-live="polite"></p>
         </div>
         <div class="panel" data-role-capability="administerWorkspace">
-          <div class="panel-heading"><div><h2>Team capacity</h2><p>Create weekly team capacity plans.</p></div></div>
+          <div class="panel-heading"><div><h2>Team capacity</h2><p>Compare weekly plans with logged-time trends from the last four complete weeks. Forecasts cover the next four weeks and require activity in at least two of those weeks; Relay never reassigns work or changes capacity automatically.</p></div></div>
           <div class="two-column">
             <div>
               <form id="capacity-form" class="inline-form vertical">

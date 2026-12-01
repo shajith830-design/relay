@@ -1257,12 +1257,24 @@ test("Relay product supports the six connected jobs with workspace isolation", {
     body: { title: "Invalid review", startAt: "2027-01-15T11:00:00Z", endAt: "2027-01-15T10:00:00Z", eventType: "meeting", externalUrl: "" }
   });
   assert.equal(invalidCalendarEvent.response.status, 400);
+  const capacityMonday = new Date(Date.UTC(
+    new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()
+  ));
+  capacityMonday.setUTCDate(capacityMonday.getUTCDate() - (capacityMonday.getUTCDay() + 6) % 7);
+  const capacityWeekStart = capacityMonday.toISOString().slice(0, 10);
   const capacity = await request("/api/product/capacity-plans", {
     method: "POST",
     cookie: ownerCookie,
-    body: { userId: ownerId, weekStart: "2027-01-11", availableMinutes: 2400, capacityNote: "Five-day week" }
+    body: { userId: ownerId, weekStart: capacityWeekStart, availableMinutes: 2400, capacityNote: "Five-day week" }
   });
   assert.equal(capacity.response.status, 201, JSON.stringify(capacity.data));
+  const capacityWorkspace = await request("/api/product/workspace", { cookie: ownerCookie });
+  const savedCapacity = capacityWorkspace.data.capacityPlans.find((plan) =>
+    Number(plan.user_id) === ownerId && String(plan.week_start).slice(0, 10) === capacityWeekStart);
+  assert.ok(savedCapacity);
+  assert.ok(["insufficient_data", "within_capacity", "near_capacity", "over_capacity"].includes(
+    savedCapacity.forecast.status
+  ));
   const implementationDetailsAfterDelivery = await request(`/api/product/implementations/${implementationId}`, { cookie: ownerCookie });
   assert.equal(implementationDetailsAfterDelivery.data.implementation.stage_gate_status, "testing");
   assert.equal(implementationDetailsAfterDelivery.data.implementation.financialPlan.invoice_status, "draft");
