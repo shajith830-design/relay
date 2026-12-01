@@ -7863,7 +7863,11 @@ function installProductRoutes(app, db, isProduction) {
         await queueCustomerContactInvitation({
           req,
           workspaceId: contact.workspace_id,
-          implementation: contact,
+          implementation: {
+            id: contact.implementation_id,
+            customer_name: contact.customer_name,
+            target_launch_date: contact.target_launch_date
+          },
           contactId: contact.id,
           contactEmail: contact.email,
           contactName: contact.display_name,
