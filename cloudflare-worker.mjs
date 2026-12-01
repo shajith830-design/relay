@@ -20,6 +20,7 @@ import enterpriseOperationsMigration from "./migrations/017_enterprise_operation
 import enterpriseIntegrationsMigration from "./migrations/018_enterprise_integrations.sql";
 import stageGatedApprovalsMigration from "./migrations/019_stage_gated_approvals.sql";
 import externalActionApprovalsMigration from "./migrations/020_external_action_approvals.sql";
+import pendingCustomerInvitationTokensMigration from "./migrations/021_pending_customer_invitation_tokens.sql";
 
 const backendPaths = [
   "/api",
@@ -81,7 +82,8 @@ async function getBackendHandler(env) {
     "017_enterprise_operations.sql": enterpriseOperationsMigration,
     "018_enterprise_integrations.sql": enterpriseIntegrationsMigration,
     "019_stage_gated_approvals.sql": stageGatedApprovalsMigration,
-    "020_external_action_approvals.sql": externalActionApprovalsMigration
+    "020_external_action_approvals.sql": externalActionApprovalsMigration,
+    "021_pending_customer_invitation_tokens.sql": pendingCustomerInvitationTokensMigration
   };
 
   handlerPromise ??= (async () => {

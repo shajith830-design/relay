@@ -211,23 +211,6 @@ function safeCustomerFilename(value) {
   return value.replace(/[\/\\\u0000-\u001f\u007f]/g, "_").trim().slice(0, 150);
 }
 
-async function sendProductEmail({ to, subject, text }) {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const from = process.env.AUTH_EMAIL_FROM?.trim();
-  if (!apiKey || !from) return { sent: false, error: "Customer email is not configured. Copy the secure link and share it directly." };
-  const emailUrl = process.env.NODE_ENV === "test" && process.env.AUTH_EMAIL_API_URL
-    ? process.env.AUTH_EMAIL_API_URL
-    : "https://api.resend.com/emails";
-  const response = await fetch(emailUrl, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [to], subject, text }),
-    signal: AbortSignal.timeout(10000)
-  });
-  if (!response.ok) throw new Error(`Email provider returned HTTP ${response.status}.`);
-  return { sent: true };
-}
-
 async function hubspotAccessToken(integration, workspaceId, database) {
   let accessToken = decryptIntegrationValue(integration.access_token_cipher);
   if (!integration.token_expires_at || Date.parse(integration.token_expires_at) > Date.now() + 30_000) {
@@ -456,12 +439,14 @@ function installProductRoutes(app, db, isProduction) {
   }
 
   async function enqueueExternalActionApproval({ workspaceId, implementationId, eventId, actionType, payload }) {
-    await database.prepare(`
+    const approval = await database.prepare(`
       INSERT INTO product_external_action_approvals
         (workspace_id, implementation_id, event_id, action_type, payload)
       VALUES ($1, $2, $3, $4, $5::jsonb)
       ON CONFLICT (event_id, action_type) DO NOTHING
-    `).run(workspaceId, implementationId, eventId, actionType, JSON.stringify(payload));
+      RETURNING id
+    `).get(workspaceId, implementationId, eventId, actionType, JSON.stringify(payload));
+    return approval?.id || null;
   }
 
   async function recalculateBudgetBurn(implementationId, workspaceId) {
@@ -537,8 +522,8 @@ function installProductRoutes(app, db, isProduction) {
         implementation: {
           implementation_id: delegation.implementation_id,
           workspace_id: delegation.workspace_id,
-          customer_name: delegation.customer_name
-          , projected_go_live_date: delegation.projected_go_live_date
+          customer_name: delegation.customer_name,
+          projected_go_live_date: delegation.projected_go_live_date
         },
         delegation
       };
@@ -614,56 +599,116 @@ function installProductRoutes(app, db, isProduction) {
     };
   }
 
-  async function sendCustomerContactInvitation({ req, implementation, contactEmail, contactName, token }) {
-    const email = buildCustomerContactInvitationEmail({
-      req, implementation, contactEmail, contactName, token
+  async function enqueueCustomerEmailForApproval({
+    workspaceId, implementationId, eventType, eventPayload, purpose, recipientEmail,
+    subject, text, actionMetadata = {}
+  }) {
+    const event = await database.prepare(`
+      INSERT INTO product_workspace_events
+        (event_key, workspace_id, implementation_id, event_type, status, payload, processed_at)
+      VALUES ($1, $2, $3, $4, 'sent', $5::jsonb, CURRENT_TIMESTAMP)
+      RETURNING id
+    `).get(
+      `${eventType}:${implementationId}:${randomUUID()}`,
+      workspaceId,
+      implementationId,
+      eventType,
+      JSON.stringify(eventPayload)
+    );
+    const approvalId = await enqueueExternalActionApproval({
+      workspaceId,
+      implementationId,
+      eventId: event.id,
+      actionType: "email.send",
+      payload: {
+        purpose,
+        to: [recipientEmail],
+        subject,
+        text,
+        ...actionMetadata
+      }
     });
-    try {
-      const emailResult = await sendProductEmail({
-        to: email.to,
-        subject: email.subject,
-        text: email.text
-      });
-      return { ...emailResult, link: emailResult.sent ? "" : email.link };
-    } catch (error) {
-      return { sent: false, error: `Invitation email could not be sent: ${error.message}`, link: email.link };
-    }
+    return approvalId;
   }
 
-  async function queueImportedCustomerInvitation({
-    req, workspaceId, implementation, contactEmail, contactName, token
+  async function queueCustomerContactInvitation({
+    req, workspaceId, implementation, contactId, contactEmail, contactName, token,
+    previousTokenHash = "", revokeSharedPortalLink = false
   }) {
     const email = buildCustomerContactInvitationEmail({
       req, implementation, contactEmail, contactName, token
     });
-    const payload = {
+    return enqueueCustomerEmailForApproval({
+      workspaceId,
+      implementationId: implementation.id,
+      eventType: "customer.invitation.pending_review",
+      eventPayload: { recipientEmail: contactEmail, contactName },
       purpose: "customer_portal_invitation",
-      customerPortalTokenHash: hashToken(token),
-      to: [email.to],
+      recipientEmail: email.to,
       subject: email.subject,
-      text: email.text
-    };
-    await database.transaction(async () => {
-      const event = await database.prepare(`
-        INSERT INTO product_workspace_events
-          (event_key, workspace_id, implementation_id, event_type, status, payload, processed_at)
-        VALUES ($1, $2, $3, 'customer.invitation.pending_review', 'sent', $4::jsonb, CURRENT_TIMESTAMP)
-        RETURNING id
-      `).get(
-        `customer.invitation.pending_review:${implementation.id}:${randomUUID()}`,
-        workspaceId,
-        implementation.id,
-        JSON.stringify({ recipientEmail: contactEmail, contactName })
-      );
-      await enqueueExternalActionApproval({
-        workspaceId,
-        implementationId: implementation.id,
-        eventId: event.id,
-        actionType: "email.send",
-        payload
-      });
+      text: email.text,
+      actionMetadata: {
+        customerContactId: Number(contactId),
+        customerPortalTokenHash: hashToken(token),
+        ...(previousTokenHash ? { previousCustomerPortalTokenHash: previousTokenHash } : {}),
+        ...(revokeSharedPortalLink ? { revokeSharedPortalLink: true } : {})
+      }
     });
-    return { queued: true };
+  }
+
+  async function queueCustomerTaskDelegationInvitation({
+    req, workspaceId, implementationId, customerName, delegatorName, delegation, token
+  }) {
+    const link = customerPortalUrl(req, token);
+    const displayName = delegation.display_name || "";
+    const subject = `Tasks delegated to you for ${customerName}`;
+    const text = `Hello${displayName ? ` ${displayName}` : ""},\n\n${delegatorName || "Your project lead"} delegated ${delegation.task_count} customer task${delegation.task_count === 1 ? "" : "s"} to you as ${delegation.stakeholder_role}. Open this private link to review and complete only those assigned tasks:\n\n${link}\n\nThis scoped invitation expires in ${CUSTOMER_LINK_DAYS} days.`;
+    return enqueueCustomerEmailForApproval({
+      workspaceId,
+      implementationId,
+      eventType: "customer.delegation.pending_review",
+      eventPayload: { recipientEmail: delegation.email, delegationId: delegation.id },
+      purpose: "customer_task_delegation",
+      recipientEmail: delegation.email,
+      subject,
+      text,
+      actionMetadata: {
+        customerTaskDelegationId: Number(delegation.id),
+        customerTaskDelegationTokenHash: hashToken(token)
+      }
+    });
+  }
+
+  async function queueImportedCustomerInvitation({
+    req, workspaceId, implementation, contactId, contactEmail, contactName, token,
+    previousTokenHash = ""
+  }) {
+    const email = buildCustomerContactInvitationEmail({
+      req, implementation, contactEmail, contactName, token
+    });
+    const contact = contactId
+      ? { id: contactId }
+      : await database.prepare(`
+        SELECT id FROM product_customer_contacts
+        WHERE implementation_id = $1 AND lower(email) = lower($2)
+      `).get(implementation.id, contactEmail);
+    if (!contact) throw new Error("The imported customer contact could not be found for its invitation approval.");
+    const approvalId = await enqueueCustomerEmailForApproval({
+      workspaceId,
+      implementationId: implementation.id,
+      eventType: "customer.invitation.pending_review",
+      eventPayload: { recipientEmail: contactEmail, contactName },
+      purpose: "customer_portal_invitation",
+      recipientEmail: email.to,
+      subject: email.subject,
+      text: email.text,
+      actionMetadata: {
+        customerContactId: Number(contact.id),
+        customerPortalTokenHash: hashToken(token),
+        ...(previousTokenHash ? { previousCustomerPortalTokenHash: previousTokenHash } : {})
+      }
+    });
+    return { queued: true, approvalId };
   }
 
   async function loadHubSpotPipelines(workspaceId) {
@@ -718,14 +763,18 @@ function installProductRoutes(app, db, isProduction) {
             WHERE approval.implementation_id = i.id
               AND approval.action_type = 'email.send'
               AND approval.payload->>'purpose' = 'customer_portal_invitation'
-              AND approval.payload->>'customerPortalTokenHash' = contact.token_hash
+              AND (
+                approval.payload->>'customerPortalTokenHash' IN (contact.token_hash, contact.pending_token_hash)
+                OR approval.payload->>'previousCustomerPortalTokenHash' = contact.token_hash
+              )
               AND approval.status IN ('pending', 'approved', 'processing', 'failed', 'rejected', 'sent')
           )
       `).all(workspaceId);
       for (const imported of unsentInvitations) {
         const contact = await database.prepare(`
-          SELECT id, invitation_sent_at FROM product_customer_contacts
-          WHERE implementation_id = $1 AND email = $2
+          SELECT id, token_hash, pending_token_hash, invitation_sent_at
+          FROM product_customer_contacts
+          WHERE implementation_id = $1 AND lower(email) = lower($2)
         `).get(imported.id, imported.customer_owner_email);
         if (contact?.invitation_sent_at) {
           await database.prepare(`
@@ -736,22 +785,40 @@ function installProductRoutes(app, db, isProduction) {
         }
         const token = randomBytes(32).toString("base64url");
         const expiresAt = new Date(Date.now() + CUSTOMER_LINK_DAYS * 86400000).toISOString();
-        await database.prepare(`
-          INSERT INTO product_customer_contacts
-            (implementation_id, email, display_name, token_hash, expires_at, revoked_at)
-          VALUES ($1, $2, $3, $4, $5, NULL)
-          ON CONFLICT (implementation_id, email) DO UPDATE SET
-            display_name = excluded.display_name, token_hash = excluded.token_hash,
-            expires_at = excluded.expires_at, invitation_sent_at = NULL,
-            revoked_at = NULL, last_activity_at = CURRENT_TIMESTAMP
-        `).run(imported.id, imported.customer_owner_email, imported.customer_owner_name, hashToken(token), expiresAt);
-        await queueImportedCustomerInvitation({
-          req,
-          workspaceId,
-          implementation: imported,
-          contactEmail: imported.customer_owner_email,
-          contactName: imported.customer_owner_name,
-          token
+        await database.transaction(async () => {
+          let contactId = contact?.id;
+          let previousTokenHash = "";
+          if (contact) {
+            if (contact.pending_token_hash) return;
+            previousTokenHash = contact.token_hash;
+            const staged = await database.prepare(`
+              UPDATE product_customer_contacts
+              SET display_name = $1, pending_token_hash = $2, pending_expires_at = $3,
+                invitation_sent_at = NULL, last_activity_at = CURRENT_TIMESTAMP
+              WHERE id = $4 AND pending_token_hash IS NULL
+            `).run(imported.customer_owner_name, hashToken(token), expiresAt, contact.id);
+            if (!staged.changes) return;
+          } else {
+            const inserted = await database.prepare(`
+              INSERT INTO product_customer_contacts
+                (implementation_id, email, display_name, token_hash, expires_at, revoked_at)
+              VALUES ($1, $2, $3, $4, $5, NULL)
+              ON CONFLICT (implementation_id, email) DO NOTHING
+              RETURNING id
+            `).get(imported.id, imported.customer_owner_email, imported.customer_owner_name, hashToken(token), expiresAt);
+            if (!inserted) return;
+            contactId = inserted.id;
+          }
+          await queueImportedCustomerInvitation({
+            req,
+            workspaceId,
+            implementation: imported,
+            contactId,
+            contactEmail: imported.customer_owner_email,
+            contactName: imported.customer_owner_name,
+            token,
+            previousTokenHash
+          });
         });
       }
     }
@@ -913,7 +980,8 @@ function installProductRoutes(app, db, isProduction) {
     if (process.env.RESEND_API_KEY && process.env.AUTH_EMAIL_FROM) {
       const unsentInvitations = await database.prepare(`
         SELECT h.opportunity_id, i.id, i.customer_name, i.target_launch_date,
-          i.customer_owner_name, i.customer_owner_email, c.invitation_sent_at
+          i.customer_owner_name, i.customer_owner_email, c.id AS contact_id,
+          c.token_hash, c.pending_token_hash, c.invitation_sent_at
         FROM product_salesforce_imports h
         JOIN product_implementations i ON i.id = h.implementation_id
         JOIN product_customer_contacts c
@@ -926,25 +994,40 @@ function installProductRoutes(app, db, isProduction) {
             WHERE approval.implementation_id = i.id
               AND approval.action_type = 'email.send'
               AND approval.payload->>'purpose' = 'customer_portal_invitation'
-              AND approval.payload->>'customerPortalTokenHash' = c.token_hash
+              AND (
+                approval.payload->>'customerPortalTokenHash' IN (c.token_hash, c.pending_token_hash)
+                OR approval.payload->>'previousCustomerPortalTokenHash' = c.token_hash
+              )
               AND approval.status IN ('pending', 'approved', 'processing', 'failed', 'rejected', 'sent')
           )
       `).all(workspaceId);
       for (const imported of unsentInvitations) {
         const token = randomBytes(32).toString("base64url");
         const expiresAt = new Date(Date.now() + CUSTOMER_LINK_DAYS * 86400000).toISOString();
-        await database.prepare(`
-          UPDATE product_customer_contacts SET token_hash = $1, expires_at = $2,
-            revoked_at = NULL, invitation_sent_at = NULL, last_activity_at = CURRENT_TIMESTAMP
-          WHERE implementation_id = $3 AND email = $4
-        `).run(hashToken(token), expiresAt, imported.id, imported.customer_owner_email);
-        await queueImportedCustomerInvitation({
-          req,
-          workspaceId,
-          implementation: imported,
-          contactEmail: imported.customer_owner_email,
-          contactName: imported.customer_owner_name,
-          token
+        await database.transaction(async () => {
+          const current = await database.prepare(`
+            SELECT token_hash, pending_token_hash FROM product_customer_contacts
+            WHERE id = $1 AND implementation_id = $2
+            FOR UPDATE
+          `).get(imported.contact_id, imported.id);
+          if (!current || current.pending_token_hash) return;
+          const staged = await database.prepare(`
+            UPDATE product_customer_contacts SET pending_token_hash = $1,
+              pending_expires_at = $2, invitation_sent_at = NULL,
+              last_activity_at = CURRENT_TIMESTAMP
+            WHERE id = $3 AND pending_token_hash IS NULL
+          `).run(hashToken(token), expiresAt, imported.contact_id);
+          if (!staged.changes) return;
+          await queueImportedCustomerInvitation({
+            req,
+            workspaceId,
+            implementation: imported,
+            contactId: imported.contact_id,
+            contactEmail: imported.customer_owner_email,
+            contactName: imported.customer_owner_name,
+            token,
+            previousTokenHash: current.token_hash
+          });
         });
       }
     }
@@ -3592,16 +3675,52 @@ function installProductRoutes(app, db, isProduction) {
                   JOIN product_implementations implementation
                     ON implementation.id = contact.implementation_id
                   WHERE contact.implementation_id = $1 AND lower(contact.email) = lower($2)
-                    AND contact.token_hash = $3 AND contact.revoked_at IS NULL
-                    AND contact.expires_at > CURRENT_TIMESTAMP AND implementation.archived_at IS NULL
+                    AND ($5::integer IS NULL OR contact.id = $5::integer)
+                    AND implementation.archived_at IS NULL
+                    AND (
+                      (contact.token_hash = $3 AND contact.revoked_at IS NULL
+                        AND contact.expires_at > CURRENT_TIMESTAMP)
+                      OR (contact.pending_token_hash = $3
+                        AND contact.pending_expires_at > CURRENT_TIMESTAMP
+                        AND ($4 = '' OR contact.token_hash = $4))
+                    )
                 `).get(
                   action.implementation_id,
                   action.payload.to[0],
-                  action.payload.customerPortalTokenHash
+                  action.payload.customerPortalTokenHash,
+                  action.payload.previousCustomerPortalTokenHash || "",
+                  action.payload.customerContactId ? Number(action.payload.customerContactId) : null
                 )
                 : null;
               if (!activeInvitation) {
                 throw new Error("The customer portal invitation is no longer active; create a fresh invitation before approving it.");
+              }
+              action.customerContactId = activeInvitation.id;
+            }
+            if (action.payload.purpose === "customer_task_delegation") {
+              const activeDelegation = action.implementation_id
+                && action.payload.to.length === 1
+                && Number.isSafeInteger(Number(action.payload.customerTaskDelegationId))
+                && typeof action.payload.customerTaskDelegationTokenHash === "string"
+                ? await database.prepare(`
+                  SELECT delegation.id
+                  FROM product_customer_task_delegations delegation
+                  JOIN product_implementations implementation
+                    ON implementation.id = delegation.implementation_id
+                  WHERE delegation.id = $1 AND delegation.implementation_id = $2
+                    AND lower(delegation.email) = lower($3)
+                    AND delegation.token_hash = $4 AND delegation.revoked_at IS NULL
+                    AND delegation.expires_at > CURRENT_TIMESTAMP
+                    AND implementation.archived_at IS NULL
+                `).get(
+                  Number(action.payload.customerTaskDelegationId),
+                  action.implementation_id,
+                  action.payload.to[0],
+                  action.payload.customerTaskDelegationTokenHash
+                )
+                : null;
+              if (!activeDelegation) {
+                throw new Error("The scoped task invitation is no longer active; create a fresh delegation before approving it.");
               }
             }
             const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -3624,16 +3743,31 @@ function installProductRoutes(app, db, isProduction) {
             if (!response.ok) throw new Error(`Email provider returned HTTP ${response.status}.`);
             if (action.payload.purpose === "customer_portal_invitation") {
               const updatedContact = await database.prepare(`
-                UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP
-                WHERE implementation_id = $1 AND lower(email) = lower($2)
-                  AND token_hash = $3 AND revoked_at IS NULL
-              `).run(
-                action.implementation_id,
-                action.payload.to[0],
-                action.payload.customerPortalTokenHash
+                UPDATE product_customer_contacts
+                SET token_hash = CASE WHEN pending_token_hash = $1 THEN pending_token_hash ELSE token_hash END,
+                  expires_at = CASE WHEN pending_token_hash = $1 THEN pending_expires_at ELSE expires_at END,
+                  pending_token_hash = NULL, pending_expires_at = NULL,
+                  invitation_sent_at = CURRENT_TIMESTAMP, revoked_at = NULL,
+                  last_activity_at = CURRENT_TIMESTAMP
+                WHERE id = $2 AND (
+                  (token_hash = $1 AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP)
+                  OR (pending_token_hash = $1 AND pending_expires_at > CURRENT_TIMESTAMP
+                    AND ($3 = '' OR token_hash = $3))
+                )
+                RETURNING id
+              `).get(
+                action.payload.customerPortalTokenHash,
+                action.customerContactId,
+                action.payload.previousCustomerPortalTokenHash || ""
               );
-              if (!updatedContact.changes) {
+              if (!updatedContact) {
                 throw new Error("The invitation was sent, but its contact record changed before Relay could mark it delivered.");
+              }
+              if (action.payload.revokeSharedPortalLink === true) {
+                await database.prepare(`
+                  UPDATE product_implementations SET portal_token_hash = NULL
+                  WHERE id = $1 AND workspace_id = $2
+                `).run(action.implementation_id, action.workspace_id);
               }
               await database.prepare(`
                 UPDATE product_hubspot_imports SET invitation_sent_at = CURRENT_TIMESTAMP
@@ -3989,6 +4123,7 @@ function installProductRoutes(app, db, isProduction) {
         AND (
           approval.status IN ('pending', 'approved', 'failed', 'processing')
           OR (approval.status = 'rejected' AND approval.payload->>'purpose' = 'customer_portal_invitation')
+          OR (approval.status = 'rejected' AND approval.payload->>'purpose' = 'customer_task_delegation')
         )
       ORDER BY CASE approval.status
         WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END,
@@ -4009,7 +4144,7 @@ function installProductRoutes(app, db, isProduction) {
     }
     const result = await database.transaction(async () => {
       const action = await database.prepare(`
-        SELECT id, implementation_id, action_type, status, last_attempted_at
+        SELECT id, implementation_id, action_type, status, last_attempted_at, payload
         FROM product_external_action_approvals
         WHERE id = $1 AND workspace_id = $2
         FOR UPDATE
@@ -4029,6 +4164,36 @@ function installProductRoutes(app, db, isProduction) {
           processed_at = NULL
         WHERE id = $3 AND workspace_id = $4
       `).run(nextStatus, req.product.userId, actionId, req.product.workspaceId);
+      if (decision === "reject" && action.payload.purpose === "customer_portal_invitation") {
+        await database.prepare(`
+          UPDATE product_customer_contacts
+          SET pending_token_hash = CASE
+                WHEN pending_token_hash = $1 THEN NULL ELSE pending_token_hash END,
+              pending_expires_at = CASE
+                WHEN pending_token_hash = $1 THEN NULL ELSE pending_expires_at END,
+              revoked_at = CASE
+                WHEN token_hash = $1 AND invitation_sent_at IS NULL
+                  THEN CURRENT_TIMESTAMP ELSE revoked_at END
+          WHERE implementation_id = $2 AND lower(email) = lower($3)
+            AND (token_hash = $1 OR pending_token_hash = $1)
+        `).run(
+          action.payload.customerPortalTokenHash || "",
+          action.implementation_id,
+          action.payload.to?.[0] || ""
+        );
+      }
+      if (decision === "reject" && action.payload.purpose === "customer_task_delegation") {
+        await database.prepare(`
+          UPDATE product_customer_task_delegations
+          SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP)
+          WHERE id = $1 AND implementation_id = $2
+            AND token_hash = $3
+        `).run(
+          Number(action.payload.customerTaskDelegationId),
+          action.implementation_id,
+          action.payload.customerTaskDelegationTokenHash || ""
+        );
+      }
       await writeAuditLog({
         workspaceId: req.product.workspaceId,
         implementationId: action.implementation_id,
@@ -4714,35 +4879,31 @@ function installProductRoutes(app, db, isProduction) {
     if (customerOwnerEmail) {
       const customerToken = randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + CUSTOMER_LINK_DAYS * 86400000).toISOString();
-      await database.prepare(`
-        INSERT INTO product_customer_contacts
-          (implementation_id, email, display_name, token_hash, expires_at)
-        VALUES ($1, $2, $3, $4, $5)
-        ON CONFLICT (implementation_id, email) DO UPDATE SET
-          display_name = excluded.display_name, token_hash = excluded.token_hash,
-          expires_at = excluded.expires_at, invitation_sent_at = NULL,
-          revoked_at = NULL, last_activity_at = CURRENT_TIMESTAMP
-      `).run(implementation.id, customerOwnerEmail, customerOwnerName, hashToken(customerToken), expiresAt);
-      customerInvitation = await sendCustomerContactInvitation({
-        req,
-        implementation,
-        contactEmail: customerOwnerEmail,
-        contactName: customerOwnerName,
-        token: customerToken
+      const approvalId = await database.transaction(async () => {
+        const contact = await database.prepare(`
+          INSERT INTO product_customer_contacts
+            (implementation_id, email, display_name, token_hash, expires_at)
+          VALUES ($1, $2, $3, $4, $5)
+          RETURNING id
+        `).get(implementation.id, customerOwnerEmail, customerOwnerName, hashToken(customerToken), expiresAt);
+        return queueCustomerContactInvitation({
+          req,
+          workspaceId: req.product.workspaceId,
+          implementation,
+          contactId: contact.id,
+          contactEmail: customerOwnerEmail,
+          contactName: customerOwnerName,
+          token: customerToken
+        });
       });
-      if (customerInvitation.sent) {
-        await database.prepare(`
-          UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP
-          WHERE implementation_id = $1 AND email = $2
-        `).run(implementation.id, customerOwnerEmail);
-      }
+      customerInvitation = { pendingApproval: true, approvalId };
     }
     return res.status(201).json({
       implementation,
       customerInvitation: customerInvitation && {
         sent: customerInvitation.sent,
-        ...(customerInvitation.link ? { link: customerInvitation.link } : {}),
-        ...(customerInvitation.error ? { message: customerInvitation.error } : {})
+        ...(customerInvitation.pendingApproval ? { pendingApproval: true } : {}),
+        ...(customerInvitation.approvalId ? { approvalId: customerInvitation.approvalId } : {})
       }
     });
   });
@@ -4911,6 +5072,7 @@ function installProductRoutes(app, db, isProduction) {
       steps,
       requirements,
       customerContacts,
+      customerDelegations,
       customerMessages,
       customerFiles,
       changeOrders,
@@ -4959,10 +5121,39 @@ function installProductRoutes(app, db, isProduction) {
       `).all(implementationId, req.product.workspaceId),
       implementationRequirements(implementationId, req.product.workspaceId, implementation.template_id),
       database.prepare(`
-        SELECT id, email, display_name, expires_at, invitation_sent_at, revoked_at, last_activity_at, created_at
-        FROM product_customer_contacts
-        WHERE implementation_id = $1
-        ORDER BY created_at DESC, id DESC
+        SELECT contact.id, contact.email, contact.display_name, contact.expires_at,
+          contact.invitation_sent_at, contact.revoked_at, contact.last_activity_at, contact.created_at,
+          (SELECT approval.status FROM product_external_action_approvals approval
+            WHERE approval.implementation_id = contact.implementation_id
+              AND approval.action_type = 'email.send'
+              AND approval.payload->>'purpose' = 'customer_portal_invitation'
+              AND approval.payload->>'customerContactId' = contact.id::text
+            ORDER BY approval.created_at DESC, approval.id DESC LIMIT 1
+          ) AS invitation_approval_status
+        FROM product_customer_contacts contact
+        WHERE contact.implementation_id = $1
+        ORDER BY contact.created_at DESC, contact.id DESC
+      `).all(implementationId),
+      database.prepare(`
+        SELECT delegation.id, delegation.email, delegation.display_name,
+          delegation.stakeholder_role, delegation.expires_at, delegation.revoked_at,
+          COALESCE(array_agg(step.title ORDER BY step.position)
+            FILTER (WHERE step.id IS NOT NULL), ARRAY[]::text[]) AS task_titles,
+          (SELECT approval.status FROM product_external_action_approvals approval
+            WHERE approval.implementation_id = delegation.implementation_id
+              AND approval.action_type = 'email.send'
+              AND approval.payload->>'purpose' = 'customer_task_delegation'
+              AND approval.payload->>'customerTaskDelegationId' = delegation.id::text
+            ORDER BY approval.created_at DESC, approval.id DESC LIMIT 1
+          ) AS invitation_approval_status
+        FROM product_customer_task_delegations delegation
+        LEFT JOIN product_customer_task_delegation_steps link
+          ON link.delegation_id = delegation.id AND link.implementation_id = delegation.implementation_id
+        LEFT JOIN product_implementation_steps step
+          ON step.id = link.step_id AND step.implementation_id = delegation.implementation_id
+        WHERE delegation.implementation_id = $1
+        GROUP BY delegation.id
+        ORDER BY delegation.created_at DESC, delegation.id DESC
       `).all(implementationId),
       database.prepare(`
         SELECT id, sender_role, sender_name, sender_email, body, created_at
@@ -5045,6 +5236,7 @@ function installProductRoutes(app, db, isProduction) {
       steps,
       requirements,
       customerContacts,
+      delegations: customerDelegations,
       customerMessages,
       customerFiles,
       changeOrders,
@@ -6203,36 +6395,62 @@ function installProductRoutes(app, db, isProduction) {
     if (!implementation) return sendError(res, 404, "Implementation not found.");
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + CUSTOMER_LINK_DAYS * 86400000).toISOString();
-    await database.prepare("UPDATE product_implementations SET portal_token_hash = NULL WHERE id = $1")
-      .run(implementationId);
-    const contact = await database.prepare(`
-      INSERT INTO product_customer_contacts
-        (implementation_id, email, display_name, token_hash, expires_at, revoked_at, last_activity_at)
-      VALUES ($1, $2, $3, $4, $5, NULL, CURRENT_TIMESTAMP)
-      ON CONFLICT (implementation_id, email) DO UPDATE SET
-        display_name = excluded.display_name, token_hash = excluded.token_hash,
-        expires_at = excluded.expires_at, invitation_sent_at = NULL,
-        revoked_at = NULL, last_activity_at = CURRENT_TIMESTAMP
-      RETURNING id, email, display_name, expires_at, invitation_sent_at, revoked_at, last_activity_at, created_at
-    `).get(implementationId, email, displayName, hashToken(token), expiresAt);
-    const invitation = await sendCustomerContactInvitation({
-      req, implementation, contactEmail: email, contactName: displayName, token
-    });
-    if (invitation.sent) {
-      await database.prepare(`
-        UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP WHERE id = $1
-      `).run(contact.id);
-      contact.invitation_sent_at = new Date().toISOString();
-      await enqueueWorkspaceEvent(req.product.workspaceId, implementationId, "customer.invited", {
-        recipientEmail: email,
-        contactName: displayName
+    const staged = await database.transaction(async () => {
+      const current = await database.prepare(`
+        SELECT id, token_hash, pending_token_hash, invitation_sent_at
+        FROM product_customer_contacts
+        WHERE implementation_id = $1 AND lower(email) = lower($2)
+        FOR UPDATE
+      `).get(implementationId, email);
+      if (current?.pending_token_hash) return { conflict: true };
+      if (current) {
+        const activeApproval = await database.prepare(`
+          SELECT id FROM product_external_action_approvals
+          WHERE implementation_id = $1 AND action_type = 'email.send'
+            AND payload->>'purpose' = 'customer_portal_invitation'
+            AND (payload->>'customerContactId' = $2::text
+              OR payload->>'customerPortalTokenHash' = $3)
+            AND status IN ('pending', 'approved', 'processing', 'failed')
+          LIMIT 1
+        `).get(implementationId, current.id, current.token_hash);
+        if (activeApproval) return { conflict: true };
+        const contact = await database.prepare(`
+          UPDATE product_customer_contacts
+          SET display_name = $1, pending_token_hash = $2, pending_expires_at = $3,
+            last_activity_at = CURRENT_TIMESTAMP
+          WHERE id = $4 AND pending_token_hash IS NULL
+          RETURNING id, email, display_name, expires_at, invitation_sent_at,
+            revoked_at, last_activity_at, created_at
+        `).get(displayName, hashToken(token), expiresAt, current.id);
+        const approvalId = await queueCustomerContactInvitation({
+          req, workspaceId: req.product.workspaceId, implementation,
+          contactId: contact.id, contactEmail: email, contactName: displayName,
+          token, previousTokenHash: current.token_hash, revokeSharedPortalLink: true
+        });
+        return { contact, approvalId };
+      }
+      const contact = await database.prepare(`
+        INSERT INTO product_customer_contacts
+          (implementation_id, email, display_name, token_hash, expires_at, last_activity_at)
+        VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+        RETURNING id, email, display_name, expires_at, invitation_sent_at,
+          revoked_at, last_activity_at, created_at
+      `).get(implementationId, email, displayName, hashToken(token), expiresAt);
+      const approvalId = await queueCustomerContactInvitation({
+        req, workspaceId: req.product.workspaceId, implementation,
+        contactId: contact.id, contactEmail: email, contactName: displayName,
+        token, revokeSharedPortalLink: true
       });
+      return { contact, approvalId };
+    });
+    if (staged.conflict) {
+      return sendError(res, 409, "A portal invitation for this contact is already awaiting approval or delivery.");
     }
     return res.status(201).json({
-      contact,
-      invitationSent: invitation.sent,
-      ...(invitation.link ? { customerPortalUrl: invitation.link } : {}),
-      ...(invitation.error ? { message: invitation.error } : {})
+      contact: { ...staged.contact, invitation_approval_status: "pending" },
+      invitationSent: false,
+      invitationPending: true,
+      approvalId: staged.approvalId
     });
   });
 
@@ -6297,24 +6515,23 @@ function installProductRoutes(app, db, isProduction) {
         action: "customer.tasks_delegated",
         diff: { delegationId: delegation.id, email, stakeholderRole, taskIds }
       });
-      return delegation;
+      const approvalId = await queueCustomerTaskDelegationInvitation({
+        req,
+        workspaceId: req.product.workspaceId,
+        implementationId,
+        customerName: implementation.customer_name,
+        delegatorName: primaryContact.display_name,
+        delegation: { ...delegation, task_count: taskIds.length },
+        token: rawToken
+      });
+      return { delegation, approvalId };
     });
     if (!created) return sendError(res, 400, "Choose open customer-visible tasks from this implementation.");
-    const delegationPortalUrl = customerPortalUrl(req, rawToken);
-    let invitation;
-    try {
-      invitation = await sendProductEmail({
-        to: email,
-        subject: `Tasks delegated to you for ${implementation.customer_name}`,
-        text: `Hello${displayName ? ` ${displayName}` : ""},\n\n${primaryContact.display_name || "Your project lead"} delegated ${taskIds.length} customer task${taskIds.length === 1 ? "" : "s"} to you as ${stakeholderRole}. Open this private link to review and complete only those assigned tasks:\n\n${delegationPortalUrl}\n\nThis scoped invitation expires in ${CUSTOMER_LINK_DAYS} days.`
-      });
-    } catch (error) {
-      invitation = { sent: false, error: `Invitation email could not be sent: ${error.message}` };
-    }
     return res.status(201).json({
-      delegation: created,
-      invitationSent: invitation.sent,
-      ...(invitation.sent ? {} : { message: invitation.error, delegationPortalUrl })
+      delegation: created.delegation,
+      invitationSent: false,
+      invitationPending: true,
+      approvalId: created.approvalId
     });
   });
 
@@ -6323,27 +6540,41 @@ function installProductRoutes(app, db, isProduction) {
     const implementationId = validId(req.params.implementationId);
     const delegationId = validId(req.params.delegationId);
     if (!implementationId || !delegationId) return sendError(res, 400, "Invalid task delegation.");
-    const revoked = await database.prepare(`
-      UPDATE product_customer_task_delegations d
-      SET revoked_at = CURRENT_TIMESTAMP
-      WHERE d.id = $1 AND d.implementation_id = $2
-        AND d.implementation_id IN (
-          SELECT id FROM product_implementations
-          WHERE id = d.implementation_id AND workspace_id = $3
-        )
-        AND d.revoked_at IS NULL
-      RETURNING d.id, d.email, d.stakeholder_role
-    `).get(delegationId, implementationId, req.product.workspaceId);
-    if (!revoked) return sendError(res, 404, "Active task delegation not found.");
-    await writeAuditLog({
-      workspaceId: req.product.workspaceId,
-      implementationId,
-      actorId: `user:${req.product.userId}`,
-      actorEmail: req.product.email,
-      ipAddress: req.ip,
-      action: "customer.delegation_revoked",
-      diff: { delegationId, email: revoked.email, stakeholderRole: revoked.stakeholder_role }
+    const revoked = await database.transaction(async () => {
+      const delegation = await database.prepare(`
+        UPDATE product_customer_task_delegations d
+        SET revoked_at = CURRENT_TIMESTAMP
+        WHERE d.id = $1 AND d.implementation_id = $2
+          AND d.implementation_id IN (
+            SELECT id FROM product_implementations
+            WHERE id = d.implementation_id AND workspace_id = $3
+          )
+          AND d.revoked_at IS NULL
+        RETURNING d.id, d.email, d.stakeholder_role
+      `).get(delegationId, implementationId, req.product.workspaceId);
+      if (!delegation) return null;
+      await database.prepare(`
+        UPDATE product_external_action_approvals
+        SET status = 'rejected', decided_by = $1, decided_at = CURRENT_TIMESTAMP,
+          processed_at = CURRENT_TIMESTAMP, last_error = 'Delegation was revoked before the invitation was sent.'
+        WHERE implementation_id = $2
+          AND action_type = 'email.send'
+          AND payload->>'purpose' = 'customer_task_delegation'
+          AND payload->>'customerTaskDelegationId' = $3::text
+          AND status IN ('pending', 'approved', 'failed')
+      `).run(req.product.userId, implementationId, delegationId);
+      await writeAuditLog({
+        workspaceId: req.product.workspaceId,
+        implementationId,
+        actorId: `user:${req.product.userId}`,
+        actorEmail: req.product.email,
+        ipAddress: req.ip,
+        action: "customer.delegation_revoked",
+        diff: { delegationId, email: delegation.email, stakeholderRole: delegation.stakeholder_role }
+      });
+      return delegation;
     });
+    if (!revoked) return sendError(res, 404, "Active task delegation not found.");
     return res.json({ success: true });
   });
 
@@ -6351,13 +6582,29 @@ function installProductRoutes(app, db, isProduction) {
     const implementationId = validId(req.params.implementationId);
     const contactId = validId(req.params.contactId);
     if (!implementationId || !contactId) return sendError(res, 400, "Invalid customer contact.");
-    const result = await database.prepare(`
-      UPDATE product_customer_contacts SET revoked_at = CURRENT_TIMESTAMP
-      WHERE id = $1 AND implementation_id = $2
-        AND implementation_id IN (SELECT id FROM product_implementations WHERE workspace_id = $3)
-        AND revoked_at IS NULL
-    `).run(contactId, implementationId, req.product.workspaceId);
-    if (!result.changes) return sendError(res, 404, "Active customer contact not found.");
+    const revoked = await database.transaction(async () => {
+      const contact = await database.prepare(`
+        UPDATE product_customer_contacts SET revoked_at = CURRENT_TIMESTAMP,
+          pending_token_hash = NULL, pending_expires_at = NULL
+        WHERE id = $1 AND implementation_id = $2
+          AND implementation_id IN (SELECT id FROM product_implementations WHERE workspace_id = $3)
+          AND revoked_at IS NULL
+        RETURNING id, email
+      `).get(contactId, implementationId, req.product.workspaceId);
+      if (!contact) return null;
+      await database.prepare(`
+        UPDATE product_external_action_approvals
+        SET status = 'rejected', decided_by = $1, decided_at = CURRENT_TIMESTAMP,
+          processed_at = CURRENT_TIMESTAMP, last_error = 'Customer portal access was revoked before the invitation was sent.'
+        WHERE implementation_id = $2
+          AND action_type = 'email.send'
+          AND payload->>'purpose' = 'customer_portal_invitation'
+          AND payload->>'customerContactId' = $3::text
+          AND status IN ('pending', 'approved', 'failed')
+      `).run(req.product.userId, implementationId, contactId);
+      return contact;
+    });
+    if (!revoked) return sendError(res, 404, "Active customer contact not found.");
     return res.json({ success: true });
   });
 
@@ -7390,7 +7637,7 @@ function installProductRoutes(app, db, isProduction) {
       }
       const expiresAt = new Date(Date.now() + CUSTOMER_LINK_DAYS * 86400000).toISOString();
       const rawToken = randomBytes(32).toString("base64url");
-      const delegation = await database.transaction(async () => {
+      const staged = await database.transaction(async () => {
         const tasks = await database.prepare(`
           SELECT id FROM product_implementation_steps
           WHERE implementation_id = $1 AND customer_visible = TRUE AND status != 'done'
@@ -7427,24 +7674,24 @@ function installProductRoutes(app, db, isProduction) {
           action: "customer.tasks_delegated",
           diff: { delegationId: created.id, email, stakeholderRole, taskIds }
         });
-        return created;
-      });
-      if (!delegation) return sendError(res, 400, "Choose open customer-visible tasks from this implementation.");
-      const link = customerPortalUrl(req, rawToken);
-      let invitation = { sent: false, error: "Customer email is not configured. Copy the secure link and share it directly." };
-      try {
-        invitation = await sendProductEmail({
-          to: email,
-          subject: `Tasks delegated to you for ${access.implementation.customer_name}`,
-          text: `Hello${displayName ? ` ${displayName}` : ""},\n\n${access.contact.contact_name || "Your project lead"} delegated ${taskIds.length} customer task${taskIds.length === 1 ? "" : "s"} to you as ${stakeholderRole}. Open this private link to review and complete only those assigned tasks:\n\n${link}\n\nThis scoped invitation expires in ${CUSTOMER_LINK_DAYS} days.`
+        const approvalId = await queueCustomerTaskDelegationInvitation({
+          req,
+          workspaceId: access.implementation.workspace_id,
+          implementationId: access.implementation.implementation_id,
+          customerName: access.implementation.customer_name,
+          delegatorName: access.contact.contact_name,
+          delegation: { ...created, task_count: taskIds.length },
+          token: rawToken
         });
-      } catch (error) {
-        invitation = { sent: false, error: `Invitation email could not be sent: ${error.message}` };
-      }
+        return { delegation: created, approvalId };
+      });
+      if (!staged) return sendError(res, 400, "Choose open customer-visible tasks from this implementation.");
       return res.status(201).json({
-        delegation,
-        invitationSent: invitation.sent,
-        ...(invitation.sent ? {} : { message: invitation.error, delegationPortalUrl: link })
+        delegation: staged.delegation,
+        invitationSent: false,
+        invitationPending: true,
+        approvalId: staged.approvalId,
+        message: "Your workspace team must approve this invitation before Relay emails the delegate."
       });
     });
 
@@ -7458,21 +7705,34 @@ function installProductRoutes(app, db, isProduction) {
         === String(access.implementation.customer_owner_email || "").toLowerCase();
     if (!isPrimary) return sendError(res, 403, "Only the primary customer contact can revoke task delegation.");
     if (!delegationId) return sendError(res, 400, "Invalid task delegation.");
-    const revoked = await database.prepare(`
-      UPDATE product_customer_task_delegations SET revoked_at = CURRENT_TIMESTAMP
-      WHERE id = $1 AND implementation_id = $2 AND primary_contact_id = $3 AND revoked_at IS NULL
-      RETURNING id, email, stakeholder_role
-    `).get(delegationId, access.implementation.implementation_id, access.contact.contact_id);
-    if (!revoked) return sendError(res, 404, "Active task delegation not found.");
-    await writeAuditLog({
-      workspaceId: access.implementation.workspace_id,
-      implementationId: access.implementation.implementation_id,
-      actorId: `contact:${access.contact.contact_id}`,
-      actorEmail: access.contact.contact_email,
-      ipAddress: req.ip,
-      action: "customer.delegation_revoked",
-      diff: { delegationId, email: revoked.email, stakeholderRole: revoked.stakeholder_role }
+    const revoked = await database.transaction(async () => {
+      const delegation = await database.prepare(`
+        UPDATE product_customer_task_delegations SET revoked_at = CURRENT_TIMESTAMP
+        WHERE id = $1 AND implementation_id = $2 AND primary_contact_id = $3 AND revoked_at IS NULL
+        RETURNING id, email, stakeholder_role
+      `).get(delegationId, access.implementation.implementation_id, access.contact.contact_id);
+      if (!delegation) return null;
+      await database.prepare(`
+        UPDATE product_external_action_approvals
+        SET status = 'rejected', decided_at = CURRENT_TIMESTAMP, processed_at = CURRENT_TIMESTAMP,
+          last_error = 'Delegation was revoked before the invitation was sent.'
+        WHERE implementation_id = $1 AND action_type = 'email.send'
+          AND payload->>'purpose' = 'customer_task_delegation'
+          AND payload->>'customerTaskDelegationId' = $2::text
+          AND status IN ('pending', 'approved', 'failed')
+      `).run(access.implementation.implementation_id, delegationId);
+      await writeAuditLog({
+        workspaceId: access.implementation.workspace_id,
+        implementationId: access.implementation.implementation_id,
+        actorId: `contact:${access.contact.contact_id}`,
+        actorEmail: access.contact.contact_email,
+        ipAddress: req.ip,
+        action: "customer.delegation_revoked",
+        diff: { delegationId, email: delegation.email, stakeholderRole: delegation.stakeholder_role }
+      });
+      return delegation;
     });
+    if (!revoked) return sendError(res, 404, "Active task delegation not found.");
     return res.json({ success: true });
   });
 
@@ -7563,7 +7823,7 @@ function installProductRoutes(app, db, isProduction) {
       }
       const contact = await database.prepare(`
         SELECT c.id, c.implementation_id, c.email, c.display_name,
-          i.customer_name, i.target_launch_date
+          c.token_hash, c.pending_token_hash, i.customer_name, i.target_launch_date, i.workspace_id
         FROM product_customer_contacts c
         JOIN product_implementations i ON i.id = c.implementation_id
         JOIN product_workspace_subscriptions s ON s.workspace_id = i.workspace_id
@@ -7572,27 +7832,48 @@ function installProductRoutes(app, db, isProduction) {
           AND i.archived_at IS NULL
       `).get(hashToken(token), email);
       if (!contact) {
-        return res.json({ message: "If this link is eligible, a fresh personal invitation will be sent to that email." });
+        return res.json({
+          message: "If eligible, a fresh personal invitation will be prepared for workspace approval. Your current link remains active until approval."
+        });
       }
       const newToken = randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + CUSTOMER_LINK_DAYS * 86400000).toISOString();
-      const invitation = await sendCustomerContactInvitation({
-        req,
-        implementation: contact,
-        contactEmail: contact.email,
-        contactName: contact.display_name,
-        token: newToken
+      await database.transaction(async () => {
+        const current = await database.prepare(`
+          SELECT token_hash, pending_token_hash FROM product_customer_contacts
+          WHERE id = $1 AND token_hash = $2 AND revoked_at IS NULL
+          FOR UPDATE
+        `).get(contact.id, contact.token_hash);
+        if (!current || current.pending_token_hash) return;
+        const activeApproval = await database.prepare(`
+          SELECT id FROM product_external_action_approvals
+          WHERE implementation_id = $1 AND action_type = 'email.send'
+            AND payload->>'purpose' = 'customer_portal_invitation'
+            AND payload->>'customerContactId' = $2::text
+            AND status IN ('pending', 'approved', 'processing', 'failed')
+          LIMIT 1
+        `).get(contact.implementation_id, contact.id);
+        if (activeApproval) return;
+        await database.prepare(`
+          UPDATE product_customer_contacts
+          SET pending_token_hash = $1, pending_expires_at = $2,
+            last_activity_at = CURRENT_TIMESTAMP
+          WHERE id = $3 AND token_hash = $4 AND pending_token_hash IS NULL
+        `).run(hashToken(newToken), expiresAt, contact.id, contact.token_hash);
+        await queueCustomerContactInvitation({
+          req,
+          workspaceId: contact.workspace_id,
+          implementation: contact,
+          contactId: contact.id,
+          contactEmail: contact.email,
+          contactName: contact.display_name,
+          token: newToken,
+          previousTokenHash: contact.token_hash
+        });
       });
-      if (!invitation.sent) {
-        return sendError(res, 503, "A fresh link could not be emailed right now. Please reply to your original invitation for help.");
-      }
-      await database.prepare(`
-        UPDATE product_customer_contacts
-        SET token_hash = $1, expires_at = $2, invitation_sent_at = CURRENT_TIMESTAMP,
-          last_activity_at = CURRENT_TIMESTAMP
-        WHERE id = $3 AND revoked_at IS NULL
-      `).run(hashToken(newToken), expiresAt, contact.id);
-      return res.json({ message: "A fresh personal link has been emailed. Check your inbox." });
+      return res.json({
+        message: "If eligible, a fresh personal invitation will be prepared for workspace approval. Your current link remains active until approval."
+      });
     });
 
   app.use("/api/product", (_req, res) => sendError(res, 404, "Product endpoint not found."));

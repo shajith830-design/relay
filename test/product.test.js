@@ -1554,9 +1554,29 @@ test("Relay product supports the six connected jobs with workspace isolation", {
     }
   );
   assert.equal(customerInvitation.response.status, 201, JSON.stringify(customerInvitation.data));
-  assert.equal(customerInvitation.data.invitationSent, true);
+  assert.equal(customerInvitation.data.invitationSent, false);
+  assert.equal(customerInvitation.data.invitationPending, true);
   assert.equal(customerInvitation.data.contact.email, "taylor@universal.example");
+  assert.equal(emailMessages.length, invitationMessageIndex, "customer invitations must wait for workspace approval");
+  assert.equal((await request(`/api/product/customer/${universalToken}`)).response.status, 200,
+    "the current shared link must remain active until the replacement invitation is sent");
+  const pendingCustomerInvitation = await request("/api/product/external-action-approvals", { cookie: ownerCookie });
+  const customerInvitationAction = pendingCustomerInvitation.data.actions.find(
+    (action) => action.id === customerInvitation.data.approvalId
+  );
+  assert.equal(customerInvitationAction.payload.purpose, "customer_portal_invitation");
+  const approveCustomerInvitation = await request(
+    `/api/product/external-action-approvals/${customerInvitation.data.approvalId}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "approve" } }
+  );
+  assert.equal(approveCustomerInvitation.response.status, 200);
+  const sendCustomerInvitation = await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(sendCustomerInvitation.response.status, 200);
   assert.equal(emailMessages.length, invitationMessageIndex + 1);
+  assert.equal((await request(`/api/product/customer/${universalToken}`)).response.status, 404);
   const invitationLink = emailMessages.at(-1).text.match(/https?:\/\/\S+/)?.[0];
   assert.ok(invitationLink);
   const namedCustomerToken = new URL(invitationLink).searchParams.get("token");
@@ -1565,6 +1585,31 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(namedCustomerPortal.response.status, 200);
   assert.equal(namedCustomerPortal.data.contact.name, "Taylor Customer");
   assert.equal(namedCustomerPortal.data.targetLaunchDate, "2027-04-15");
+  const emailsBeforeRejectedInvitation = emailMessages.length;
+  const rejectedInvitation = await request(
+    `/api/product/implementations/${universalImplementation.data.implementation.id}/customer-contacts`,
+    {
+      method: "POST",
+      cookie: ownerCookie,
+      body: { email: "rejected@universal.example", displayName: "Rejected Contact" }
+    }
+  );
+  assert.equal(rejectedInvitation.response.status, 201);
+  const rejectInvitation = await request(
+    `/api/product/external-action-approvals/${rejectedInvitation.data.approvalId}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "reject" } }
+  );
+  assert.equal(rejectInvitation.response.status, 200);
+  await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(emailMessages.length, emailsBeforeRejectedInvitation);
+  const rejectedContactState = await testQuery(`
+    SELECT pending_token_hash, revoked_at FROM product_customer_contacts WHERE id = $1
+  `, [rejectedInvitation.data.contact.id]);
+  assert.equal(rejectedContactState.rows[0].pending_token_hash, null);
+  assert.ok(rejectedContactState.rows[0].revoked_at);
 
   const customerMessage = await request(`/api/product/customer/${namedCustomerToken}/messages`, {
     method: "POST",
@@ -1594,17 +1639,126 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(customerWriteCounts.rows[0].messages, 0);
   assert.equal(customerWriteCounts.rows[0].files, 0);
 
+  const delegatedTask = await testQuery(`
+    UPDATE product_implementation_steps
+    SET customer_visible = TRUE
+    WHERE id = (
+      SELECT id FROM product_implementation_steps
+      WHERE implementation_id = $1 AND status != 'done'
+      ORDER BY position LIMIT 1
+    )
+    RETURNING id
+  `, [universalImplementation.data.implementation.id]);
+  assert.equal(delegatedTask.rowCount, 1);
+  const delegationEmailIndex = emailMessages.length;
+  const workspaceDelegation = await request(
+    `/api/product/implementations/${universalImplementation.data.implementation.id}/delegations`,
+    {
+      method: "POST",
+      cookie: ownerCookie,
+      body: {
+        displayName: "Finance Delegate",
+        email: "finance-delegate@universal.example",
+        stakeholderRole: "finance",
+        taskIds: [delegatedTask.rows[0].id]
+      }
+    }
+  );
+  assert.equal(workspaceDelegation.response.status, 201, JSON.stringify(workspaceDelegation.data));
+  assert.equal(workspaceDelegation.data.invitationPending, true);
+  assert.equal(emailMessages.length, delegationEmailIndex, "delegated task invitations must wait for workspace approval");
+  const approveWorkspaceDelegation = await request(
+    `/api/product/external-action-approvals/${workspaceDelegation.data.approvalId}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "approve" } }
+  );
+  assert.equal(approveWorkspaceDelegation.response.status, 200);
+  await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(emailMessages.length, delegationEmailIndex + 1);
+  const workspaceDelegationToken = new URL(
+    emailMessages.at(-1).text.match(/https?:\/\/\S+/)[0]
+  ).searchParams.get("token");
+  assert.equal((await request(`/api/product/customer/${workspaceDelegationToken}`)).response.status, 200);
+  const revokeWorkspaceDelegation = await request(
+    `/api/product/implementations/${universalImplementation.data.implementation.id}/delegations/${workspaceDelegation.data.delegation.id}/revoke`,
+    { method: "POST", cookie: ownerCookie }
+  );
+  assert.equal(revokeWorkspaceDelegation.response.status, 200);
+  assert.equal((await request(`/api/product/customer/${workspaceDelegationToken}`)).response.status, 404);
+
+  const customerDelegationEmailIndex = emailMessages.length;
+  const customerDelegation = await request(`/api/product/customer/${namedCustomerToken}/delegations`, {
+    method: "POST",
+    body: {
+      displayName: "IT Delegate",
+      email: "it-delegate@universal.example",
+      stakeholderRole: "it",
+      taskIds: [delegatedTask.rows[0].id]
+    }
+  });
+  assert.equal(customerDelegation.response.status, 201, JSON.stringify(customerDelegation.data));
+  assert.equal(customerDelegation.data.invitationPending, true);
+  assert.equal(emailMessages.length, customerDelegationEmailIndex);
+  const approveCustomerDelegation = await request(
+    `/api/product/external-action-approvals/${customerDelegation.data.approvalId}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "approve" } }
+  );
+  assert.equal(approveCustomerDelegation.response.status, 200);
+  await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(emailMessages.length, customerDelegationEmailIndex + 1);
+  const customerDelegationToken = new URL(
+    emailMessages.at(-1).text.match(/https?:\/\/\S+/)[0]
+  ).searchParams.get("token");
+  assert.equal((await request(`/api/product/customer/${customerDelegationToken}`)).response.status, 200);
+  const revokeCustomerDelegation = await request(
+    `/api/product/customer/${namedCustomerToken}/delegations/${customerDelegation.data.delegation.id}/revoke`,
+    { method: "POST" }
+  );
+  assert.equal(revokeCustomerDelegation.response.status, 200);
+  assert.equal((await request(`/api/product/customer/${customerDelegationToken}`)).response.status, 404);
+
   await testQuery(
     "UPDATE product_customer_contacts SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day' WHERE id = $1",
     [customerInvitation.data.contact.id]
   );
   const expiredNamedCustomerLink = await request(`/api/product/customer/${namedCustomerToken}`);
   assert.equal(expiredNamedCustomerLink.response.status, 404);
+  const renewalEmailIndex = emailMessages.length;
   const renewal = await request(`/api/product/customer/${namedCustomerToken}/renew`, {
     method: "POST",
     body: { email: "taylor@universal.example" }
   });
   assert.equal(renewal.response.status, 200);
+  assert.equal(emailMessages.length, renewalEmailIndex, "renewal must wait for workspace approval");
+  const pendingRenewalContact = await testQuery(`
+    SELECT token_hash, pending_token_hash FROM product_customer_contacts WHERE id = $1
+  `, [customerInvitation.data.contact.id]);
+  assert.equal(pendingRenewalContact.rows[0].token_hash,
+    createHash("sha256").update(namedCustomerToken).digest("hex"));
+  assert.ok(pendingRenewalContact.rows[0].pending_token_hash);
+  const pendingRenewalAction = await testQuery(`
+    SELECT id FROM product_external_action_approvals
+    WHERE implementation_id = $1 AND action_type = 'email.send'
+      AND payload->>'purpose' = 'customer_portal_invitation'
+      AND payload->>'customerContactId' = $2::text AND status = 'pending'
+    ORDER BY id DESC LIMIT 1
+  `, [universalImplementation.data.implementation.id, customerInvitation.data.contact.id]);
+  assert.equal(pendingRenewalAction.rowCount, 1);
+  const approveRenewal = await request(
+    `/api/product/external-action-approvals/${pendingRenewalAction.rows[0].id}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "approve" } }
+  );
+  assert.equal(approveRenewal.response.status, 200);
+  await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(emailMessages.length, renewalEmailIndex + 1);
   const renewedToken = new URL(emailMessages.at(-1).text.match(/https?:\/\/\S+/)[0]).searchParams.get("token");
   assert.notEqual(renewedToken, namedCustomerToken);
   assert.equal((await request(`/api/product/customer/${renewedToken}`)).response.status, 200);

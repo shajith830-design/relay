@@ -1810,9 +1810,13 @@ function renderExternalActionApprovals() {
       const canDecide = canApprove && (
         action.status === "pending" || action.status === "failed" || staleProcessing
       );
+      const emailBody = typeof payload.text === "string"
+        ? payload.text.replace(/([?&]token=)[^\s&]+/gi, "$1[hidden]")
+        : "";
       const preview = action.action_type === "email.send"
         ? `<p><strong>To:</strong> ${escapeHtml(Array.isArray(payload.to) ? payload.to.join(", ") : "")}</p>
-          <p><strong>Subject:</strong> ${escapeHtml(payload.subject)}</p><pre>${escapeHtml(payload.text)}</pre>`
+          <p><strong>Subject:</strong> ${escapeHtml(payload.subject)}</p><pre>${escapeHtml(emailBody)}</pre>
+          ${emailBody !== payload.text ? '<small>The private link token is hidden here. Approval sends the full link.</small>' : ""}`
         : action.action_type === "slack.send"
           ? `<pre>${escapeHtml(payload.message)}</pre>`
           : `<p><strong>Target:</strong> ${payload.dealId ? `Update HubSpot deal ${escapeHtml(payload.dealId)}` : "Create a HubSpot deal"}</p>
@@ -1822,6 +1826,8 @@ function renderExternalActionApprovals() {
         : "";
       const actionLabel = payload.purpose === "customer_portal_invitation"
         ? "Customer portal invitation"
+        : payload.purpose === "customer_task_delegation"
+          ? "Scoped customer task invitation"
         : action.action_type;
       const stateDescription = action.status === "approved"
         ? "<small>Approved and waiting for Relay to send.</small>"
@@ -1829,6 +1835,8 @@ function renderExternalActionApprovals() {
           ? "<small>Relay is processing this approved action.</small>"
           : action.status === "rejected" && payload.purpose === "customer_portal_invitation"
             ? "<small>Not sent. Create a fresh invitation if this customer still needs portal access.</small>"
+          : action.status === "rejected" && payload.purpose === "customer_task_delegation"
+            ? "<small>Not sent. Create a fresh delegation if this customer still needs task access.</small>"
           : "";
       return `<article class="list-row">
         <div>
@@ -2439,11 +2447,24 @@ async function openImplementation(implementationId) {
     ? implementation.customerContacts.map((contact) => {
       const expired = Date.parse(contact.expires_at) <= Date.now();
       const active = !contact.revoked_at && !expired;
+      const approvalStatus = contact.invitation_approval_status;
+      const awaitingApproval = ["pending", "approved", "processing", "failed"].includes(approvalStatus);
+      const statusText = approvalStatus === "pending"
+        ? "Invitation awaiting approval"
+        : ["approved", "processing"].includes(approvalStatus)
+          ? "Approved · waiting for delivery"
+          : approvalStatus === "failed"
+            ? "Invitation delivery failed"
+            : approvalStatus === "rejected"
+              ? "Invitation rejected"
+              : active
+                ? `${contact.invitation_sent_at ? "Invitation sent" : "Invitation not sent"} · Link expires ${new Date(contact.expires_at).toLocaleDateString()}`
+                : contact.revoked_at ? "Access revoked" : "Link expired";
       return `<article class="list-row">
         <div><strong>${escapeHtml(contact.display_name || contact.email)}</strong><small>${escapeHtml(contact.email)}</small>
-          <small>${active ? `${contact.invitation_sent_at ? "Invitation sent" : "Invitation not sent"} · Link expires ${new Date(contact.expires_at).toLocaleDateString()}` : contact.revoked_at ? "Access revoked" : "Link expired"}</small></div>
+          <small>${escapeHtml(statusText)}</small></div>
         <div class="button-row">
-          ${active && !contact.invitation_sent_at ? `<button class="text-button" type="button" data-resend-customer-contact="${contact.id}" data-contact-email="${escapeHtml(contact.email)}" data-contact-name="${escapeHtml(contact.display_name || "")}">Send invitation</button>` : ""}
+          ${active && !contact.invitation_sent_at && !awaitingApproval ? `<button class="text-button" type="button" data-resend-customer-contact="${contact.id}" data-contact-email="${escapeHtml(contact.email)}" data-contact-name="${escapeHtml(contact.display_name || "")}">Prepare invitation</button>` : ""}
           ${active ? `<button class="text-button danger-text" type="button" data-revoke-customer-contact="${contact.id}">Revoke</button>` : ""}
         </div>
       </article>`;
@@ -2599,7 +2620,7 @@ async function openImplementation(implementationId) {
     ? implementation.delegations.map((delegation) => `
       <article class="list-row">
         <div><strong>${escapeHtml(delegation.display_name || delegation.email)}</strong><small>${escapeHtml(delegation.email)} · ${escapeHtml(delegation.stakeholder_role)}</small>
-          <small>${delegation.revoked_at ? "Revoked" : Date.parse(delegation.expires_at) <= Date.now() ? "Expired" : `Active until ${new Date(delegation.expires_at).toLocaleDateString()}`}</small>
+          <small>${delegation.invitation_approval_status === "pending" ? "Invitation awaiting approval" : ["approved", "processing"].includes(delegation.invitation_approval_status) ? "Approved · waiting for delivery" : delegation.invitation_approval_status === "failed" ? "Invitation delivery failed" : delegation.invitation_approval_status === "rejected" ? "Invitation rejected" : delegation.revoked_at ? "Revoked" : Date.parse(delegation.expires_at) <= Date.now() ? "Expired" : `Active until ${new Date(delegation.expires_at).toLocaleDateString()}`}</small>
           ${delegation.task_titles?.length ? `<small>Tasks: ${escapeHtml(delegation.task_titles.join(", "))}</small>` : ""}</div>
         ${!delegation.revoked_at && Date.parse(delegation.expires_at) > Date.now() ? `<button class="text-button danger-text" type="button" data-revoke-delegation="${delegation.id}">Revoke</button>` : ""}
       </article>`).join("")
@@ -3894,6 +3915,8 @@ document.getElementById("implementation-form").addEventListener("submit", async 
     await openImplementation(result.implementation.id);
     document.getElementById("customer-contact-status").textContent = result.customerInvitation?.sent
       ? `Personal portal invitation sent to ${result.implementation.customer_owner_email}.`
+      : result.customerInvitation?.pendingApproval
+        ? `Implementation started. The customer invitation is waiting for workspace approval; no email has been sent yet.`
       : result.customerInvitation?.message
         ? `${result.customerInvitation.message}${result.customerInvitation.link ? ` Copy this one-time link: ${result.customerInvitation.link}` : ""}`
         : "Implementation started. Invite a customer contact to grant portal access.";
@@ -4407,9 +4430,11 @@ document.getElementById("customer-contact-form").addEventListener("submit", asyn
     document.getElementById("customer-contact-form").reset();
     await openImplementation(state.selectedImplementationId);
     const contactStatus = document.getElementById("customer-contact-status");
-    contactStatus.textContent = result.invitationSent
-      ? `Invitation sent to ${result.contact.email}. The personal link expires ${new Date(result.contact.expires_at).toLocaleDateString()}.`
-      : `${result.message || "Invitation email was not sent."}${result.customerPortalUrl ? ` Copy this one-time link and share it securely: ${result.customerPortalUrl}` : ""}`;
+    contactStatus.textContent = result.invitationPending
+      ? `Invitation for ${result.contact.email} is waiting for workspace approval. No email has been sent yet.`
+      : result.invitationSent
+        ? `Invitation sent to ${result.contact.email}. The personal link expires ${new Date(result.contact.expires_at).toLocaleDateString()}.`
+        : `${result.message || "Invitation email was not sent."}${result.customerPortalUrl ? ` Copy this one-time link and share it securely: ${result.customerPortalUrl}` : ""}`;
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -4488,9 +4513,9 @@ document.getElementById("customer-contact-list").addEventListener("click", async
           });
           event.currentTarget.reset();
           await openImplementation(state.selectedImplementationId);
-          status.textContent = result.invitationSent
-            ? `Scoped invitation sent to ${result.delegation.email}.`
-            : `${result.message || "Invitation email was not sent."}${result.delegationPortalUrl ? ` Copy this private link: ${result.delegationPortalUrl}` : ""}`;
+          status.textContent = result.invitationPending
+            ? `Scoped invitation for ${result.delegation.email} is waiting for workspace approval. No email has been sent yet.`
+            : `Scoped invitation was not sent. ${result.message || "Please try again."}`;
         } catch (error) {
           status.textContent = error.message;
         }
@@ -4512,9 +4537,11 @@ document.getElementById("customer-contact-list").addEventListener("click", async
       });
 
       await openImplementation(state.selectedImplementationId);
-      status.textContent = result.invitationSent
-        ? `Fresh portal invitation sent to ${result.contact.email}. The personal link expires ${new Date(result.contact.expires_at).toLocaleDateString()}.`
-        : `${result.message || "Invitation email was not sent."}${result.customerPortalUrl ? ` Copy this fresh link and share it securely: ${result.customerPortalUrl}` : ""}`;
+      status.textContent = result.invitationPending
+        ? `Fresh invitation for ${result.contact.email} is waiting for workspace approval. No email has been sent yet.`
+        : result.invitationSent
+          ? `Fresh portal invitation sent to ${result.contact.email}. The personal link expires ${new Date(result.contact.expires_at).toLocaleDateString()}.`
+          : `${result.message || "Invitation email was not sent."}${result.customerPortalUrl ? ` Copy this fresh link and share it securely: ${result.customerPortalUrl}` : ""}`;
     } catch (error) {
       status.textContent = error.message;
     } finally {

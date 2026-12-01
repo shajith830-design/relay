@@ -416,7 +416,7 @@
               <summary>Add contact details or a target date <span class="optional">Optional</span></summary>
               <div class="implementation-start-optional-grid">
                 <div class="field"><label for="implementation-contact-name">Customer contact name <span class="optional">Optional</span></label><input id="implementation-contact-name" maxlength="120" placeholder="Primary project contact"></div>
-                <div class="field"><label for="implementation-contact-email">Customer contact email <span class="optional">Optional</span></label><input id="implementation-contact-email" type="email" maxlength="254" autocomplete="email" placeholder="client@example.com"></div>
+                <div class="field"><label for="implementation-contact-email">Customer contact email <span class="optional">Optional</span></label><input id="implementation-contact-email" type="email" maxlength="254" autocomplete="email" placeholder="client@example.com"><small>Relay prepares the invitation for workspace approval before sending.</small></div>
                 <div class="field"><label for="implementation-launch-date">Target launch date <span class="optional">Optional</span></label><input id="implementation-launch-date" type="date"></div>
               </div>
             </details>
@@ -521,11 +521,11 @@
                 </form>
                 <section class="info-row" aria-labelledby="customer-contact-heading">
                   <h3 id="customer-contact-heading">Customer portal access</h3>
-                  <p>Invite named contacts. Each gets a personal link that expires after 30 days and can be revoked.</p>
+                  <p>Prepare personal, expiring links for named contacts. A workspace admin must approve each invitation before Relay sends it.</p>
                   <form id="customer-contact-form" class="inline-form vertical" data-role-capability="manageImplementations">
                     <label for="customer-contact-name">Contact name</label><input id="customer-contact-name" maxlength="120">
                     <label for="customer-contact-email">Contact email</label><input id="customer-contact-email" type="email" maxlength="254" required>
-                    <button class="button secondary" type="submit">Send portal invitation</button>
+                    <button class="button secondary" type="submit">Prepare invitation</button>
                     <p id="customer-contact-status" class="status" role="status" aria-live="polite"></p>
                   </form>
                   <div id="customer-contact-list" class="list-stack"></div>
@@ -533,13 +533,13 @@
               </div>
               <section class="info-row" aria-labelledby="delegation-heading">
                 <h3 id="delegation-heading">Delegate specific tasks</h3>
-                <p>Primary contacts can create private, expiring links for individual teammates. Delegates can complete only assigned tasks.</p>
+                <p>Primary contacts can request private, expiring links for individual teammates. A workspace admin must approve each invitation before Relay sends it.</p>
                 <form id="customer-delegation-form" class="inline-form vertical" data-role-capability="manageImplementations">
                   <label for="delegation-name">Teammate name<input id="delegation-name" maxlength="120"></label>
                   <label for="delegation-email">Teammate email<input id="delegation-email" type="email" maxlength="254" required></label>
                   <label for="delegation-role">Role<select id="delegation-role"><option value="it">IT</option><option value="legal">Legal</option><option value="finance">Finance</option><option value="ops">Ops</option><option value="other">Other</option></select></label>
                   <label for="delegation-task-ids">Assigned customer tasks<select id="delegation-task-ids" multiple size="5"></select></label>
-                  <button class="button secondary" type="submit">Create scoped invitation</button>
+                  <button class="button secondary" type="submit">Request scoped invitation</button>
                   <p id="delegation-status" class="status" role="status" aria-live="polite"></p>
                 </form>
                 <div id="delegation-list" class="list-stack"></div>
