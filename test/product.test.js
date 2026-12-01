@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { createHash, randomBytes } = require("node:crypto");
+const { createCipheriv, createHash, randomBytes } = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const http = require("node:http");
@@ -27,6 +27,7 @@ let malwareScannerVerdict = "clean";
 const malwareScannerToken = "relay-test-malware-scanner-token-0123456789";
 let telegramMessages = [];
 let telegramProviderStatus = 200;
+const testIntegrationKey = Buffer.alloc(32, 29);
 const databaseTestSkipReason = process.env.RELAY_TEST_DATABASE_URL?.trim()
   ? ""
   : "Set RELAY_TEST_DATABASE_URL to an explicitly named relay_test PostgreSQL database to run database integration tests.";
@@ -59,6 +60,13 @@ async function request(route, options = {}) {
 
 async function testQuery(sql, values = []) {
   return testPool.query(sql, values);
+}
+
+function encryptTestIntegrationValue(value) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", testIntegrationKey, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
 }
 
 async function createPaidTestWorkspace({ email, password, workspaceName }) {
@@ -190,6 +198,7 @@ before(async () => {
       AUTH_EMAIL_API_URL: `http://127.0.0.1:${emailPort}/emails`,
       MALWARE_SCANNER_URL: `http://127.0.0.1:${malwareScannerPort}/scan`,
       MALWARE_SCANNER_TOKEN: malwareScannerToken,
+      INTEGRATION_ENCRYPTION_KEY: testIntegrationKey.toString("base64"),
       NOTIFICATIONS_CRON_SECRET: "test-notifications-cron-secret",
       INQUIRY_NOTIFICATION_EMAIL: "relayautomations@gmail.com",
       OPENAI_API_KEY: "",
@@ -204,7 +213,7 @@ before(async () => {
   });
   await waitForServer();
   const initializedMigration = await testQuery("SELECT version FROM relay_schema_migrations");
-  assert.deepEqual(initializedMigration.rows.map((row) => row.version), Array.from({ length: 21 }, (_, index) => index + 1));
+  assert.deepEqual(initializedMigration.rows.map((row) => row.version), Array.from({ length: 22 }, (_, index) => index + 1));
   const removedHelpConsentTable = await testQuery("SELECT to_regclass('product_help_consents') AS relation");
   assert.equal(removedHelpConsentTable.rows[0].relation, null);
 });
@@ -563,6 +572,61 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(rejectedAction.response.status, 200);
   assert.equal(rejectedAction.data.status, "rejected");
   await testQuery("DELETE FROM product_workspace_events WHERE id = $1", [approvalEvent.rows[0].id]);
+
+  const slackWebhook = encryptTestIntegrationValue("https://hooks.slack.com/services/test/test/test");
+  await testQuery(`
+    INSERT INTO product_workspace_integrations
+      (workspace_id, provider, access_token_cipher, webhook_url_cipher, connected_by)
+    VALUES ($1, 'slack', '', $2, $3)
+    ON CONFLICT (workspace_id, provider) DO UPDATE SET webhook_url_cipher = excluded.webhook_url_cipher
+  `, [ownerAccount.workspace.id, slackWebhook, ownerAccount.user.id]);
+  const slackTestRequest = await request("/api/product/integrations/slack/test", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: {}
+  });
+  assert.equal(slackTestRequest.response.status, 202);
+  assert.match(slackTestRequest.data.message, /waiting for approval.*No message has been sent/i);
+  const slackTestApproval = await testQuery(`
+    SELECT approval.id, approval.event_id, approval.status, approval.payload
+    FROM product_external_action_approvals approval
+    WHERE approval.workspace_id = $1 AND approval.payload->>'purpose' = 'slack_connection_test'
+    ORDER BY approval.id DESC LIMIT 1
+  `, [ownerAccount.workspace.id]);
+  assert.equal(slackTestApproval.rows[0].status, "pending");
+  assert.equal(slackTestApproval.rows[0].payload.message.includes("Relay connection test"), true);
+  await request(`/api/product/external-action-approvals/${slackTestApproval.rows[0].id}/decision`, {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { decision: "reject" }
+  });
+  await testQuery("DELETE FROM product_workspace_events WHERE id = $1", [slackTestApproval.rows[0].event_id]);
+
+  const operationsReport = await request("/api/product/reports/operations", { cookie: teammateCookie });
+  assert.equal(operationsReport.response.status, 200);
+  assert.equal(Number.isInteger(operationsReport.data.report.metrics.activeImplementations), true);
+  assert.doesNotMatch(operationsReport.data.report.shareText, /Acme Example|Taylor Customer/);
+  const reportShare = await request("/api/product/reports/operations/share", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: {}
+  });
+  assert.equal(reportShare.response.status, 202);
+  assert.match(reportShare.data.message, /waiting for Slack approval.*Nothing has been shared/i);
+  const reportApproval = await testQuery(`
+    SELECT approval.id, approval.event_id, approval.status, approval.payload
+    FROM product_external_action_approvals approval
+    WHERE approval.workspace_id = $1 AND approval.payload->>'purpose' = 'operations_report'
+    ORDER BY approval.id DESC LIMIT 1
+  `, [ownerAccount.workspace.id]);
+  assert.equal(reportApproval.rows[0].status, "pending");
+  assert.doesNotMatch(reportApproval.rows[0].payload.message, /Acme Example|Taylor Customer|budget|margin/i);
+  await request(`/api/product/external-action-approvals/${reportApproval.rows[0].id}/decision`, {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { decision: "reject" }
+  });
+  await testQuery("DELETE FROM product_workspace_events WHERE id = $1", [reportApproval.rows[0].event_id]);
   const teamWorkspace = await request("/api/product/workspace", { cookie: ownerCookie });
   assert.equal(teamWorkspace.data.members.length, 2);
   assert.equal(teamWorkspace.data.invites.length, 0);
@@ -866,6 +930,85 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(start.response.status, 201, JSON.stringify(start.data));
   const implementationId = start.data.implementation.id;
   assert.equal(start.data.customerPortalToken, undefined);
+  const engineeringTask = await testQuery(`
+    SELECT id, title FROM product_implementation_steps
+    WHERE implementation_id = $1 AND status != 'done'
+    ORDER BY position, id LIMIT 1
+  `, [implementationId]);
+  assert.ok(engineeringTask.rows[0]);
+  const jiraConfiguration = {
+    baseUrl: "https://relay-team.atlassian.net",
+    email: "integration@relay.example",
+    projectKey: "OPS",
+    issueType: "Task"
+  };
+  await testQuery(`
+    INSERT INTO product_workspace_integrations
+      (workspace_id, provider, access_token_cipher, configuration_json, connected_by)
+    VALUES ($1, 'jira', $2, $3::jsonb, $4),
+      ($1, 'linear', $2, $5::jsonb, $4)
+  `, [
+    ownerAccount.workspace.id,
+    encryptTestIntegrationValue("fake-engineering-token"),
+    JSON.stringify(jiraConfiguration),
+    ownerAccount.user.id,
+    JSON.stringify({ teamId: "11111111-2222-4333-8444-555555555555", teamName: "Engineering" })
+  ]);
+  const memberSync = await request("/api/product/integrations/jira/sync", {
+    method: "POST",
+    cookie: teammateCookie,
+    body: {}
+  });
+  assert.equal(memberSync.response.status, 403);
+  const emptyEngineeringSync = await request("/api/product/integrations/jira/sync", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: {}
+  });
+  assert.equal(emptyEngineeringSync.response.status, 200);
+  assert.equal(emptyEngineeringSync.data.checked, 0);
+  const jiraIssueRequest = await request(
+    `/api/product/implementations/${implementationId}/tasks/${engineeringTask.rows[0].id}/escalate`,
+    { method: "POST", cookie: ownerCookie, body: { provider: "jira" } }
+  );
+  assert.equal(jiraIssueRequest.response.status, 202);
+  assert.match(jiraIssueRequest.data.message, /waiting for workspace approval.*No issue has been created/i);
+  const duplicateJiraRequest = await request(
+    `/api/product/implementations/${implementationId}/tasks/${engineeringTask.rows[0].id}/escalate`,
+    { method: "POST", cookie: ownerCookie, body: { provider: "jira" } }
+  );
+  assert.equal(duplicateJiraRequest.response.status, 200);
+  assert.equal(duplicateJiraRequest.data.approvalId, jiraIssueRequest.data.approvalId);
+  const linearIssueRequest = await request(
+    `/api/product/implementations/${implementationId}/tasks/${engineeringTask.rows[0].id}/escalate`,
+    { method: "POST", cookie: ownerCookie, body: { provider: "linear" } }
+  );
+  assert.equal(linearIssueRequest.response.status, 202);
+  const pendingEngineeringActions = await testQuery(`
+    SELECT id, event_id, action_type, status, payload
+    FROM product_external_action_approvals
+    WHERE id = ANY($1::int[])
+    ORDER BY action_type
+  `, [[jiraIssueRequest.data.approvalId, linearIssueRequest.data.approvalId]]);
+  assert.deepEqual(pendingEngineeringActions.rows.map((action) => [action.action_type, action.status]), [
+    ["jira.issue.create", "pending"],
+    ["linear.issue.create", "pending"]
+  ]);
+  assert.equal(pendingEngineeringActions.rows[0].payload.title, engineeringTask.rows[0].title);
+  const externalIssueLinksBeforeApproval = await testQuery(`
+    SELECT COUNT(*) AS count FROM product_external_issue_links
+    WHERE task_id = $1
+  `, [engineeringTask.rows[0].id]);
+  assert.equal(Number(externalIssueLinksBeforeApproval.rows[0].count), 0);
+  for (const action of pendingEngineeringActions.rows) {
+    const reject = await request(`/api/product/external-action-approvals/${action.id}/decision`, {
+      method: "POST",
+      cookie: ownerCookie,
+      body: { decision: "reject" }
+    });
+    assert.equal(reject.response.status, 200);
+    await testQuery("DELETE FROM product_workspace_events WHERE id = $1", [action.event_id]);
+  }
   await testQuery(`
     UPDATE product_implementations
     SET customer_owner_name = 'Taylor Customer', customer_owner_email = 'taylor@acme.example'

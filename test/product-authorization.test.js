@@ -39,6 +39,8 @@ test("contributors can work tasks, communicate, and log time without financial v
   assert.equal(canAccessWorkspaceRequest("contributor", "POST", "/api/product/implementations"), false);
   assert.equal(canAccessWorkspaceRequest("contributor", "GET", "/api/product/analytics/portfolio-margins"), false);
   assert.equal(canAccessWorkspaceRequest("contributor", "GET", "/api/product/portfolio.csv"), false);
+  assert.equal(canAccessWorkspaceRequest("contributor", "GET", "/api/product/reports/operations"), true);
+  assert.equal(canAccessWorkspaceRequest("contributor", "POST", "/api/product/reports/operations/share"), false);
   assert.equal(canAccessWorkspaceRequest("contributor", "GET", "/api/product/team-members/4/rates"), false);
   assert.equal(canAccessWorkspaceRequest("contributor", "DELETE", "/api/product/time-entries/12"), true);
 });
@@ -46,6 +48,7 @@ test("contributors can work tasks, communicate, and log time without financial v
 test("executive viewers are limited to read-only portfolio and financial routes", () => {
   assert.equal(canAccessWorkspaceRequest("executive_viewer", "GET", "/api/product/workspace"), true);
   assert.equal(canAccessWorkspaceRequest("executive_viewer", "GET", "/api/product/analytics/portfolio-margins"), true);
+  assert.equal(canAccessWorkspaceRequest("executive_viewer", "GET", "/api/product/reports/operations"), true);
   assert.equal(canAccessWorkspaceRequest("executive_viewer", "GET", "/api/product/implementations/10"), false);
   assert.equal(canAccessWorkspaceRequest("executive_viewer", "GET", "/api/product/implementations/10/files/2"), false);
   assert.equal(canAccessWorkspaceRequest("executive_viewer", "GET", "/api/product/portfolio.csv"), false);

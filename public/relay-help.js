@@ -1,6 +1,49 @@
 "use strict";
 
-function relayHelpReply(message) {
+function relayWorkspaceContextReply(question, context) {
+  if (!context || typeof context !== "object") return "";
+  const metrics = context.metrics || {};
+  const asksCurrentWork = /(what (?:needs|requires) attention|what should i (?:do|review) next|what(?:'s| is) blocked|what(?:'s| is) overdue|current (?:workspace )?(?:status|health)|how is (?:my )?workspace doing|workspace status)/.test(question);
+  if (asksCurrentWork) {
+    const items = [];
+    if (Number(metrics.blockedTasks) > 0) items.push(`${metrics.blockedTasks} blocked`);
+    if (Number(metrics.overdueTasks) > 0) items.push(`${metrics.overdueTasks} overdue`);
+    if (Number(metrics.implementationsMissingInputs) > 0) items.push(`${metrics.implementationsMissingInputs} with missing required customer information`);
+    if (Number(metrics.pendingApprovals) > 0) items.push(`${metrics.pendingApprovals} external actions awaiting review`);
+    if (Number(metrics.failedSyncs) > 0) items.push(`${metrics.failedSyncs} integration sync failures`);
+    const overview = `The current workspace snapshot shows ${metrics.activeImplementations || 0} active implementation${Number(metrics.activeImplementations) === 1 ? "" : "s"} and ${metrics.openTasks || 0} open task${Number(metrics.openTasks) === 1 ? "" : "s"}`;
+    if (!items.length) return `${overview}. No blockers, overdue work, missing required inputs, or failed syncs are recorded. Review task details for the latest evidence; I won’t change records or contact anyone.`;
+    const examples = Array.isArray(context.blockedItems)
+      ? context.blockedItems.slice(0, 3).map((item) => `${item.title}${item.customerName ? ` (${item.customerName})` : ""}`).join("; ")
+      : "";
+    return `${overview}. Needs attention: ${items.join(", ")}.${examples ? ` Recorded blocked tasks include: ${examples}.` : ""} Review the listed work in Relay; I won’t change records or contact anyone.`;
+  }
+
+  const asksSyncHealth = /\b(sync|synchroni[sz]ation)\b/.test(question)
+    && /(fail|error|status|healthy|stale|retry|current|last)/.test(question);
+  if (asksSyncHealth) {
+    const failures = Array.isArray(context.syncFailures) ? context.syncFailures : [];
+    if (!failures.length) return "No integration sync failures are recorded in the current workspace snapshot. Open Integrations to review connection details or run an on-demand sync; this only reads provider status and imports configured records.";
+    const details = failures.map((item) => `${item.provider}: ${item.count} failed item${item.count === 1 ? "" : "s"}`).join("; ");
+    return `Recorded integration sync issues: ${details}. Open Integrations and choose “Sync now” to reconcile configured records. A sync does not send messages or create provider-side records.`;
+  }
+
+  const asksApprovalStatus = /(pending|waiting|awaiting).{0,30}(approval|review)|(approval|review).{0,30}(pending|waiting|awaiting)/.test(question);
+  if (asksApprovalStatus && metrics.pendingApprovals !== null && metrics.pendingApprovals !== undefined
+    && Number.isFinite(Number(metrics.pendingApprovals))) {
+    return `${metrics.pendingApprovals} external action${Number(metrics.pendingApprovals) === 1 ? "" : "s"} are awaiting review or delivery in this workspace. Open Settings → External action approvals to inspect the exact payload and approve or reject each one. Nothing is sent until an admin approves it.`;
+  }
+  return "";
+}
+
+function requiresWorkspaceContext(message) {
+  const question = String(message || "").toLocaleLowerCase().trim();
+  return /(what (?:needs|requires) attention|what should i (?:do|review) next|what(?:'s| is) blocked|what(?:'s| is) overdue|current (?:workspace )?(?:status|health)|how is (?:my )?workspace doing|workspace status)/.test(question)
+    || (/\b(sync|synchroni[sz]ation)\b/.test(question) && /(fail|error|status|healthy|stale|retry|current|last)/.test(question))
+    || /(pending|waiting|awaiting).{0,30}(approval|review)|(approval|review).{0,30}(pending|waiting|awaiting)/.test(question);
+}
+
+function relayHelpReply(message, workspaceContext) {
   const question = String(message || "").toLocaleLowerCase().trim();
 
   if (/^(?:h+i+|hello+|hey+|hiya|howdy)(?:\s+ray)?[!.?,\s]*$/.test(question)) {
@@ -33,6 +76,8 @@ function relayHelpReply(message) {
   if (/(?:collect|ask for|request|enter|submit|share|send|store|include|put).{0,40}(?:password|payment card|credit card|card number|api key|credential|secret)|(?:password|payment card|credit card|card number|api key|credential|secret).{0,40}(?:collect|ask for|request|enter|submit|share|send|store|include|put)/.test(question)) {
     return "Don’t collect passwords, payment-card details, API keys, or other authentication secrets in Relay. Use an appropriate secure channel instead.";
   }
+  const workspaceReply = relayWorkspaceContextReply(question, workspaceContext);
+  if (workspaceReply) return workspaceReply;
   if (/(customer|client|portal)/.test(question)
     && /(see|view|access|visible|show|expose)/.test(question)
     && /(hourly|rate|time entr|budget|burn|margin|profit|financial|internal note|engineering|jira|linear)/.test(question)) {
@@ -49,7 +94,7 @@ function relayHelpReply(message) {
     return "I’m Ray, Relay’s built-in product guide. I use prepared Relay-specific answers—not an external AI service—and can’t access private workspace records.";
   }
   if (/(jira|slack|integration|integrate|synchronize|sync with|external project)/.test(question)) {
-    return "Growth and Custom workspace admins can configure Slack alerts with an encrypted incoming webhook; selected implementation and budget alerts are delivered after scheduled event processing is configured. Growth and Custom admins can configure HubSpot Closed Won handoff. Custom admins can map Salesforce product SKUs to Relay templates and connect Jira Cloud or Linear to escalate internal tasks; Relay polls linked issue status and completes a task only when the issue is done. Provider accounts, encrypted credentials, and scheduled processing are required. Engineering links and financial details stay out of the client portal. CSV export is available on all plans.";
+    return "Growth and Custom workspace admins can configure Slack alerts with an encrypted incoming webhook; each alert and test message waits for explicit approval before delivery. Growth and Custom admins can configure HubSpot Closed Won handoff. Custom admins can map Salesforce product SKUs to Relay templates and connect Jira Cloud or Linear; issue creation waits for admin approval, and Relay can sync linked issue status. Use Sync now to recover configured imports or linked status checks. Provider accounts, encrypted credentials, and scheduled processing are required. Engineering links and financial details stay out of the client portal. CSV export is available on all plans.";
   }
   if (/(?:relay.{0,35}(?:price|pricing|cost|subscription)|(?:price|pricing|cost|subscription).{0,35}relay|₹|rupee)/.test(question)) {
     return "Relay offers Starter at ₹2,999 per month (3 team members, 5 active implementations, and 3 templates), Growth at ₹3,999 per month (10 members, 20 active implementations, and unlimited templates), and Custom with agreed member and implementation limits plus unlimited templates. Growth adds critical-path shifts, change orders, a full portfolio view, HubSpot, Slack alerts, blockers, and template history. Custom adds time tracking, budgets, burn alerts, margin reporting, Salesforce SKU onboarding, and Jira/Linear task sync. Provider setup is required for integrations. Prices are before applicable taxes; see Pricing for details.";
@@ -292,12 +337,13 @@ function relayHelpReply(message) {
   if (/(what can you do|what can you help|who are you|what is relay|what does relay|can you help me|help me get started|^help$)/.test(question)) {
     return "I’m Ray, Relay’s built-in product guide. I can help with process maps, templates, customer implementation tasks, customer-information requests, workspace settings, and safe deletion or cleanup steps. What are you trying to do?";
   }
-  return "I don’t have a matching built-in answer yet, and I don’t want to guess. Tell me what you’re trying to do and which Relay section or button you’re looking at. I can guide you through process maps, templates, customer work, customer information, team settings, plans, and supported deletion steps; I can’t see private workspace data or perform changes for you. For account-specific or billing help, contact Relay support.";
+  return "I don’t have a matching built-in answer yet, and I don’t want to guess. Tell me what you’re trying to do and which Relay section or button you’re looking at. I can guide you through process maps, templates, customer work, customer information, team settings, plans, and supported deletion steps; I can’t perform changes for you. For account-specific or billing help, contact Relay support.";
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { relayHelpReply };
+  module.exports = { relayHelpReply, relayWorkspaceContextReply, requiresWorkspaceContext };
 }
 if (typeof window !== "undefined") {
   window.relayHelpReply = relayHelpReply;
+  window.relayRequiresWorkspaceContext = requiresWorkspaceContext;
 }

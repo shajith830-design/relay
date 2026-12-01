@@ -15,7 +15,8 @@ const {
   isWorkspaceAdmin
 } = require("./product-authorization");
 const { getPlanDetails } = require("./product-plans");
-const { relayHelpReply } = require("./public/relay-help");
+const { relayHelpReply, requiresWorkspaceContext } = require("./public/relay-help");
+const { buildOperationsReport } = require("./public/operations-report");
 const { createJustOneCXIdentity } = require("./justonecx-identity");
 const { overdueCriticalClientTaskIds } = require("./implementation-scheduling");
 const { assessLaunchReadiness } = require("./public/implementation-governance");
@@ -1134,6 +1135,84 @@ function installProductRoutes(app, db, isProduction) {
     return { created, failed };
   }
 
+  async function syncEngineeringIssueLinks(workspaceId = null, provider = null) {
+    const links = await database.prepare(`
+      SELECT link.id, link.workspace_id, link.task_id, link.provider,
+        link.external_issue_id, link.external_key,
+        integration.access_token_cipher, integration.configuration_json,
+        implementation.id AS implementation_id, implementation.archived_at,
+        step.status AS task_status
+      FROM product_external_issue_links link
+      JOIN product_workspace_integrations integration
+        ON integration.workspace_id = link.workspace_id AND integration.provider = link.provider
+      JOIN product_implementation_steps step ON step.id = link.task_id
+      JOIN product_implementations implementation ON implementation.id = step.implementation_id
+      JOIN product_workspace_subscriptions subscription
+        ON subscription.workspace_id = link.workspace_id
+      WHERE subscription.expires_at > CURRENT_TIMESTAMP AND subscription.plan = 'custom'
+        AND implementation.archived_at IS NULL
+        AND ($1::integer IS NULL OR link.workspace_id = $1)
+        AND ($2::text IS NULL OR link.provider = $2)
+      ORDER BY link.last_synced_at NULLS FIRST, link.id
+      LIMIT 100
+    `).all(workspaceId, provider);
+    let completed = 0;
+    let failures = 0;
+    for (let offset = 0; offset < links.length; offset += 10) {
+      const results = await Promise.all(links.slice(offset, offset + 10).map(async (link) => {
+        try {
+          const config = integrationConfiguration(link);
+          const token = decryptIntegrationValue(link.access_token_cipher);
+          const status = link.provider === "jira"
+            ? await getJiraIssueStatus({ config, token, issueKey: link.external_key })
+            : await getLinearIssueStatus({ token, issueId: link.external_issue_id });
+          await database.transaction(async () => {
+            await database.prepare(`
+              UPDATE product_external_issue_links
+              SET last_status = $1, last_error = '', last_synced_at = CURRENT_TIMESTAMP,
+                completed_at = CASE WHEN $2 THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE completed_at END,
+                updated_at = CURRENT_TIMESTAMP
+              WHERE id = $3 AND workspace_id = $4
+            `).run(status.status, status.isDone, link.id, link.workspace_id);
+            if (status.isDone && link.task_status !== "done") {
+              const updated = await database.prepare(`
+                UPDATE product_implementation_steps step
+                SET status = 'done', updated_at = CURRENT_TIMESTAMP
+                FROM product_implementations implementation
+                WHERE step.id = $1 AND step.implementation_id = implementation.id
+                  AND implementation.workspace_id = $2 AND step.status != 'done'
+                RETURNING step.id
+              `).get(link.task_id, link.workspace_id);
+              if (updated) {
+                await writeAuditLog({
+                  workspaceId: link.workspace_id,
+                  actorId: `integration:${link.provider}`,
+                  action: `task.completed_from_${link.provider}`,
+                  diff: {
+                    taskId: link.task_id,
+                    implementationId: link.implementation_id,
+                    issueKey: link.external_key
+                  }
+                });
+              }
+            }
+          });
+          return status.isDone && link.task_status !== "done" ? 1 : 0;
+        } catch (error) {
+          await database.prepare(`
+            UPDATE product_external_issue_links
+            SET last_error = $1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2 AND workspace_id = $3
+          `).run(error.message.slice(0, 500), link.id, link.workspace_id);
+          return -1;
+        }
+      }));
+      completed += results.filter((result) => result > 0).length;
+      failures += results.filter((result) => result < 0).length;
+    }
+    return { checked: links.length, completed, failures };
+  }
+
   function requirePlanFeature(req, res, feature, featureName, minimumPlan = "growth") {
     if (req.product.planDetails.features[feature]) return true;
     const availableIn = minimumPlan === "custom" ? "Custom" : "Growth and Custom";
@@ -1433,6 +1512,101 @@ function installProductRoutes(app, db, isProduction) {
       launchRisks,
       approvals
     });
+  }
+
+  async function loadOperationsReport(workspaceId, features) {
+    const [activity, approvals, integrationFailures, failedDeliveries] = await Promise.all([
+      database.prepare(`
+        SELECT COUNT(DISTINCT implementation.id) AS active_implementations,
+          COUNT(step.id) FILTER (WHERE step.status != 'done') AS open_tasks,
+          COUNT(step.id) FILTER (WHERE $2::boolean AND step.status != 'done' AND step.is_blocked) AS blocked_tasks,
+          COUNT(step.id) FILTER (WHERE step.status != 'done' AND step.due_at != ''
+            AND step.due_at < CURRENT_DATE::text) AS overdue_tasks,
+          COUNT(DISTINCT implementation.id) FILTER (WHERE EXISTS (
+            SELECT 1 FROM product_requirements requirement
+            LEFT JOIN product_customer_inputs input
+              ON input.requirement_id = requirement.id AND input.implementation_id = implementation.id
+            WHERE requirement.workspace_id = implementation.workspace_id
+              AND (requirement.template_id IS NULL OR requirement.template_id = implementation.template_id)
+              AND requirement.required = TRUE AND BTRIM(COALESCE(input.value, '')) = ''
+          )) AS implementations_missing_inputs
+        FROM product_implementations implementation
+        LEFT JOIN product_implementation_steps step ON step.implementation_id = implementation.id
+        WHERE implementation.workspace_id = $1 AND implementation.archived_at IS NULL
+      `).get(workspaceId, Boolean(features.blockers)),
+      database.prepare(`
+        SELECT COUNT(*) AS count FROM product_external_action_approvals
+        WHERE workspace_id = $1 AND status IN ('pending', 'approved', 'processing', 'failed')
+      `).get(workspaceId),
+      features.enterpriseIntegrations
+        ? database.prepare(`
+          SELECT COUNT(*) AS count FROM (
+            SELECT id FROM product_external_issue_links
+            WHERE workspace_id = $1 AND last_error != ''
+            UNION ALL
+            SELECT provider FROM product_workspace_integrations
+            WHERE workspace_id = $1 AND (last_sync_error != '' OR hubspot_onboarding_last_error != '')
+          ) failed_syncs
+        `).get(workspaceId)
+        : Promise.resolve({ count: 0 }),
+      database.prepare(`
+        SELECT COUNT(*) AS count FROM product_workspace_events
+        WHERE workspace_id = $1 AND status = 'failed'
+      `).get(workspaceId)
+    ]);
+    return buildOperationsReport({
+      activeImplementations: activity.active_implementations,
+      openTasks: activity.open_tasks,
+      blockedTasks: activity.blocked_tasks,
+      overdueTasks: activity.overdue_tasks,
+      implementationsMissingInputs: activity.implementations_missing_inputs,
+      pendingApprovals: approvals.count,
+      failedSyncs: integrationFailures.count,
+      failedDeliveries: failedDeliveries.count
+    });
+  }
+
+  async function loadRayWorkspaceContext(workspaceId, features, capabilities) {
+    const report = await loadOperationsReport(workspaceId, features);
+    const [blockedItems, syncFailures] = await Promise.all([
+      features.blockers
+        ? database.prepare(`
+          SELECT step.title, implementation.customer_name AS "customerName"
+          FROM product_implementation_steps step
+          JOIN product_implementations implementation ON implementation.id = step.implementation_id
+          WHERE implementation.workspace_id = $1 AND implementation.archived_at IS NULL
+            AND step.status != 'done' AND step.is_blocked = TRUE
+          ORDER BY CASE WHEN step.due_at != '' AND step.due_at < CURRENT_DATE::text THEN 0 ELSE 1 END,
+            NULLIF(step.due_at, '') ASC NULLS LAST, step.id
+          LIMIT 3
+        `).all(workspaceId)
+        : Promise.resolve([]),
+      features.enterpriseIntegrations
+        ? database.prepare(`
+          SELECT provider, COUNT(*) AS count FROM (
+            SELECT provider FROM product_external_issue_links
+            WHERE workspace_id = $1 AND last_error != ''
+            UNION ALL
+            SELECT provider FROM product_workspace_integrations
+            WHERE workspace_id = $1 AND (last_sync_error != '' OR hubspot_onboarding_last_error != '')
+          ) failures
+          GROUP BY provider ORDER BY provider
+        `).all(workspaceId)
+        : Promise.resolve([])
+    ]);
+    return {
+      metrics: {
+        ...report.metrics,
+        pendingApprovals: capabilities.administerWorkspace ? report.metrics.pendingApprovals : null
+      },
+      blockedItems,
+      syncFailures: syncFailures.map((failure) => ({
+        provider: failure.provider === "hubspot" ? "HubSpot"
+          : failure.provider === "salesforce" ? "Salesforce"
+            : failure.provider === "jira" ? "Jira" : failure.provider === "linear" ? "Linear" : "Integration",
+        count: Number(failure.count) || 0
+      }))
+    };
   }
 
   app.use("/api/product", (req, res, next) => {
@@ -2136,7 +2310,14 @@ function installProductRoutes(app, db, isProduction) {
     const message = requiredText(req.body.message, 1200);
     if (!message) return sendError(res, 400, "Enter a Relay question up to 1,200 characters.");
 
-    const answer = relayHelpReply(message);
+    const workspaceContext = requiresWorkspaceContext(message)
+      ? await loadRayWorkspaceContext(
+        req.product.workspaceId,
+        req.product.planDetails.features,
+        req.product.capabilities
+      )
+      : null;
+    const answer = relayHelpReply(message, workspaceContext);
     if (!answer || answer.length > 4000) return sendError(res, 500, "Ray could not prepare a reply. Please contact Relay support.");
 
     const savedMessage = await database.transaction(async () => {
@@ -2646,38 +2827,46 @@ function installProductRoutes(app, db, isProduction) {
       if (!requirePlanFeature(req, res, "slackAlerts", "Slack alerts")) return;
       if (!isWorkspaceAdmin(req.product.role)) return sendError(res, 403, "Only a workspace admin can test Slack alerts.");
       const integration = await database.prepare(`
-        SELECT webhook_url_cipher FROM product_workspace_integrations
+        SELECT provider FROM product_workspace_integrations
         WHERE workspace_id = $1 AND provider = 'slack' AND webhook_url_cipher != ''
       `).get(req.product.workspaceId);
-      if (!integration) return sendError(res, 404, "Configure a Slack webhook before sending a test.");
-      let webhook;
-      try {
-        webhook = decryptIntegrationValue(integration.webhook_url_cipher);
-      } catch {
-        console.error(JSON.stringify({ event: "slack_saved_webhook_decryption_failed", workspace_id: req.product.workspaceId }));
-        return sendError(res, 503, "The saved Slack webhook cannot be decrypted. Replace it or contact the Relay administrator.");
-      }
-      const delivery = await sendSlackWebhook(
-        webhook,
-        "Relay connection test. This channel is ready to receive workspace alerts."
-      );
-      if (!delivery.success) {
-        console.error(JSON.stringify({
-          event: "slack_test_message_failed",
-          workspace_id: req.product.workspaceId,
-          provider_status: delivery.status
-        }));
-        return sendError(res, delivery.status === 400 ? 500 : 502, delivery.message);
-      }
-      await writeAuditLog({
-        workspaceId: req.product.workspaceId,
-        actorId: req.product.userId,
-        actorEmail: req.product.email,
-        ipAddress: req.ip,
-        action: "integration.slack_tested",
-        diff: { success: true }
+      if (!integration) return sendError(res, 404, "Configure a Slack webhook before preparing a test.");
+      const approvalId = await database.transaction(async () => {
+        const event = await database.prepare(`
+          INSERT INTO product_workspace_events
+            (event_key, workspace_id, event_type, status, payload, processed_at)
+          VALUES ($1, $2, 'integration.slack_test.pending_review', 'sent', $3::jsonb, CURRENT_TIMESTAMP)
+          RETURNING id
+        `).get(
+          `integration.slack.test:${req.product.workspaceId}:${randomUUID()}`,
+          req.product.workspaceId,
+          JSON.stringify({ provider: "slack", purpose: "connection_test" })
+        );
+        const queuedApprovalId = await enqueueExternalActionApproval({
+          workspaceId: req.product.workspaceId,
+          implementationId: null,
+          eventId: event.id,
+          actionType: "slack.send",
+          payload: {
+            purpose: "slack_connection_test",
+            message: "Relay connection test. This channel is ready to receive workspace alerts."
+          }
+        });
+        await writeAuditLog({
+          workspaceId: req.product.workspaceId,
+          actorId: `user:${req.product.userId}`,
+          actorEmail: req.product.email,
+          ipAddress: req.ip,
+          action: "integration.slack_test_queued",
+          diff: { approvalId: queuedApprovalId }
+        });
+        return queuedApprovalId;
       });
-      return res.json({ success: true, message: "Slack test message delivered." });
+      return res.status(202).json({
+        queued: true,
+        approvalId,
+        message: "Slack test alert is waiting for approval. No message has been sent."
+      });
     });
 
   app.put("/api/product/integrations/jira", sameOrigin, requireSession, async (req, res) => {
@@ -2949,7 +3138,7 @@ function installProductRoutes(app, db, isProduction) {
         return sendError(res, 400, "Choose a task and a configured Jira or Linear provider.");
       }
       try {
-        const issue = await database.transaction(async () => {
+        const result = await database.transaction(async () => {
           const task = await database.prepare(`
             SELECT step.id, step.title, step.description, step.due_at, implementation.id AS implementation_id,
               implementation.customer_name, implementation.projected_go_live_date
@@ -2968,56 +3157,84 @@ function installProductRoutes(app, db, isProduction) {
           if (!integration) {
             throw Object.assign(new Error(`Configure ${provider === "jira" ? "Jira" : "Linear"} first.`), { status: 409 });
           }
-          const exists = await database.prepare(`
+          const existingIssue = await database.prepare(`
             SELECT external_key, external_url FROM product_external_issue_links
             WHERE workspace_id = $1 AND task_id = $2 AND provider = $3
           `).get(req.product.workspaceId, taskId, provider);
-          if (exists) {
+          if (existingIssue) {
             throw Object.assign(new Error("This task is already linked to an issue."), { status: 409 });
           }
-          let token;
           try {
-            token = decryptIntegrationValue(integration.access_token_cipher);
+            decryptIntegrationValue(integration.access_token_cipher);
           } catch {
             throw Object.assign(new Error(`The saved ${provider} credential cannot be decrypted. Replace it in Integrations.`), { status: 503 });
           }
-          const issueInput = {
-            config: integrationConfiguration(integration),
-            token,
+          const pendingApproval = await database.prepare(`
+            SELECT id, status FROM product_external_action_approvals
+            WHERE workspace_id = $1 AND implementation_id = $2
+              AND action_type = $3 AND payload->>'taskId' = $4
+              AND status IN ('pending', 'approved', 'processing', 'failed', 'sent')
+            ORDER BY id DESC LIMIT 1
+          `).get(
+            req.product.workspaceId,
+            implementationId,
+            provider === "jira" ? "jira.issue.create" : "linear.issue.create",
+            String(taskId)
+          );
+          if (pendingApproval) return { existingApproval: pendingApproval };
+          const actionType = provider === "jira" ? "jira.issue.create" : "linear.issue.create";
+          const payload = {
+            purpose: "engineering_issue_create",
+            provider,
+            taskId: Number(taskId),
             title: task.title,
-            description: task.description,
+            description: task.description || "",
             customerName: task.customer_name,
-            goLiveDate: task.projected_go_live_date,
-            taskDueAt: task.due_at
+            goLiveDate: task.projected_go_live_date || "",
+            taskDueAt: task.due_at || ""
           };
-          let issue;
-          try {
-            issue = provider === "jira"
-              ? await createJiraIssue(issueInput)
-              : await createLinearIssue(issueInput);
-          } catch (error) {
-            throw Object.assign(error, { status: 502 });
-          }
-          const inserted = await database.prepare(`
-            INSERT INTO product_external_issue_links
-              (workspace_id, task_id, provider, external_issue_id, external_key,
-                external_url, last_status, created_by)
-            VALUES ($1, $2, $3, $4, $5, $6, 'open', $7)
-            ON CONFLICT (task_id, provider) DO NOTHING
+          const event = await database.prepare(`
+            INSERT INTO product_workspace_events
+              (event_key, workspace_id, implementation_id, event_type, status, payload, processed_at)
+            VALUES ($1, $2, $3, 'engineering.issue.pending_review', 'sent', $4::jsonb, CURRENT_TIMESTAMP)
             RETURNING id
-          `).get(req.product.workspaceId, taskId, provider, issue.id, issue.key, issue.url, req.product.userId);
-          if (!inserted) throw Object.assign(new Error("This task was linked to an issue by another team member."), { status: 409 });
+          `).get(
+            `engineering.issue:${provider}:${taskId}:${randomUUID()}`,
+            req.product.workspaceId,
+            implementationId,
+            JSON.stringify({ taskId: Number(taskId), provider })
+          );
+          const approvalId = await enqueueExternalActionApproval({
+            workspaceId: req.product.workspaceId,
+            implementationId,
+            eventId: event.id,
+            actionType,
+            payload
+          });
           await writeAuditLog({
             workspaceId: req.product.workspaceId,
             actorId: `user:${req.product.userId}`,
             actorEmail: req.product.email,
             ipAddress: req.ip,
-            action: `task.escalated_to_${provider}`,
-            diff: { taskId, implementationId, issueKey: issue.key }
+            action: "engineering_issue.prepared_for_approval",
+            diff: { taskId, implementationId, provider, approvalId }
           });
-          return issue;
+          return { approvalId, provider };
         });
-        return res.status(201).json({ provider, issueKey: issue.key, issueUrl: issue.url });
+        if (result.existingApproval) {
+          return res.status(200).json({
+            queued: false,
+            approvalId: result.existingApproval.id,
+            status: result.existingApproval.status,
+            message: "An issue action for this task is already in the approval queue."
+          });
+        }
+        return res.status(202).json({
+          queued: true,
+          approvalId: result.approvalId,
+          provider: result.provider,
+          message: "Issue creation is waiting for workspace approval. No issue has been created."
+        });
       } catch (error) {
         if (error.status) return sendError(res, error.status, error.message);
         throw error;
@@ -3097,6 +3314,96 @@ function installProductRoutes(app, db, isProduction) {
       });
       return res.json({ success: true, message: "Closed Won handoff is configured. New matching deals will start once." });
     } catch (error) {
+      return sendError(res, 502, error.message);
+    }
+  });
+
+  app.post("/api/product/integrations/:provider/sync", sameOrigin, requireSession,
+    limitRequests("integration-sync", 5, 15 * 60 * 1000, "Too many integration sync requests. Please wait before trying again."),
+    async (req, res) => {
+    const { provider } = req.params;
+    if (!["hubspot", "salesforce", "jira", "linear"].includes(provider)) {
+      return sendError(res, 400, "Choose a supported integration to sync.");
+    }
+    if (!req.product.capabilities.administerWorkspace) {
+      return sendError(res, 403, "Only a workspace admin can run an integration sync.");
+    }
+    if (provider === "hubspot") {
+      if (!requirePlanFeature(req, res, "hubspot", "HubSpot handoff")) return;
+    } else if (!requirePlanFeature(req, res, "enterpriseIntegrations", "Integration sync", "custom")) {
+      return;
+    }
+
+    try {
+      let result;
+      if (provider === "hubspot") {
+        const integration = await database.prepare(`
+          SELECT workspace_id, access_token_cipher, refresh_token_cipher, token_expires_at,
+            hubspot_onboarding_pipeline_id, hubspot_onboarding_stage_id,
+            hubspot_onboarding_template_id, hubspot_onboarding_last_synced_at
+          FROM product_workspace_integrations
+          WHERE workspace_id = $1 AND provider = 'hubspot'
+        `).get(req.product.workspaceId);
+        if (!integration) return sendError(res, 404, "Connect HubSpot before syncing.");
+        if (!integration.hubspot_onboarding_pipeline_id || !integration.hubspot_onboarding_stage_id
+          || !integration.hubspot_onboarding_template_id) {
+          return sendError(res, 409, "Configure a Closed Won pipeline, stage, and template before syncing.");
+        }
+        result = { created: await pollHubSpotOnboarding(integration, req) };
+      } else if (provider === "salesforce") {
+        const integration = await database.prepare(`
+          SELECT workspace_id, access_token_cipher, refresh_token_cipher, token_expires_at,
+            configuration_json, last_synced_at
+          FROM product_workspace_integrations
+          WHERE workspace_id = $1 AND provider = 'salesforce'
+        `).get(req.product.workspaceId);
+        if (!integration) return sendError(res, 404, "Connect Salesforce before syncing.");
+        const mappings = await database.prepare(`
+          SELECT COUNT(*) AS count FROM product_salesforce_sku_template_mappings
+          WHERE workspace_id = $1
+        `).get(req.product.workspaceId);
+        if (!Number(mappings.count)) return sendError(res, 409, "Map at least one Salesforce product SKU before syncing.");
+        result = await pollSalesforceOnboarding(integration, req);
+      } else {
+        const integration = await database.prepare(`
+          SELECT provider FROM product_workspace_integrations
+          WHERE workspace_id = $1 AND provider = $2
+        `).get(req.product.workspaceId, provider);
+        if (!integration) return sendError(res, 404, `Connect ${provider === "jira" ? "Jira" : "Linear"} before syncing.`);
+        result = await syncEngineeringIssueLinks(req.product.workspaceId, provider);
+      }
+
+      await writeAuditLog({
+        workspaceId: req.product.workspaceId,
+        actorId: `user:${req.product.userId}`,
+        actorEmail: req.product.email,
+        ipAddress: req.ip,
+        action: "integration.sync_requested",
+        diff: { provider, result }
+        });
+      return res.json({ provider, ...result });
+    } catch (error) {
+      if (provider === "hubspot") {
+        await database.prepare(`
+          UPDATE product_workspace_integrations
+          SET hubspot_onboarding_last_error = $1, hubspot_onboarding_last_error_at = CURRENT_TIMESTAMP
+          WHERE workspace_id = $2 AND provider = 'hubspot'
+        `).run(error.message.slice(0, 500), req.product.workspaceId);
+      } else if (provider === "salesforce") {
+        await database.prepare(`
+          UPDATE product_workspace_integrations
+          SET last_sync_error = $1, updated_at = CURRENT_TIMESTAMP
+          WHERE workspace_id = $2 AND provider = 'salesforce'
+        `).run(error.message.slice(0, 500), req.product.workspaceId);
+      }
+      await writeAuditLog({
+        workspaceId: req.product.workspaceId,
+        actorId: `user:${req.product.userId}`,
+        actorEmail: req.product.email,
+        ipAddress: req.ip,
+        action: "integration.sync_failed",
+        diff: { provider, error: error.message.slice(0, 500) }
+      });
       return sendError(res, 502, error.message);
     }
   });
@@ -3314,77 +3621,9 @@ function installProductRoutes(app, db, isProduction) {
         }
       }
 
-      const engineeringIssueLinks = await database.prepare(`
-        SELECT link.id, link.workspace_id, link.task_id, link.provider,
-          link.external_issue_id, link.external_key, link.last_status,
-          integration.access_token_cipher, integration.configuration_json,
-          implementation.id AS implementation_id, implementation.customer_name,
-          implementation.projected_go_live_date, implementation.archived_at,
-          step.status AS task_status, step.title, step.description, step.due_at
-        FROM product_external_issue_links link
-        JOIN product_workspace_integrations integration
-          ON integration.workspace_id = link.workspace_id AND integration.provider = link.provider
-        JOIN product_implementation_steps step ON step.id = link.task_id
-        JOIN product_implementations implementation ON implementation.id = step.implementation_id
-        JOIN product_workspace_subscriptions subscription
-          ON subscription.workspace_id = link.workspace_id
-        WHERE subscription.expires_at > CURRENT_TIMESTAMP AND subscription.plan = 'custom'
-          AND implementation.archived_at IS NULL
-        ORDER BY link.last_synced_at NULLS FIRST, link.id
-        LIMIT 100
-      `).all();
-      let engineeringIssuesCompleted = 0;
-      let engineeringIssueFailures = 0;
-      for (let offset = 0; offset < engineeringIssueLinks.length; offset += 10) {
-        await Promise.all(engineeringIssueLinks.slice(offset, offset + 10).map(async (link) => {
-          try {
-            const config = integrationConfiguration(link);
-            const token = decryptIntegrationValue(link.access_token_cipher);
-            const status = link.provider === "jira"
-              ? await getJiraIssueStatus({ config, token, issueKey: link.external_key })
-              : await getLinearIssueStatus({ token, issueId: link.external_issue_id });
-            await database.transaction(async () => {
-              await database.prepare(`
-                UPDATE product_external_issue_links
-                SET last_status = $1, last_error = '', last_synced_at = CURRENT_TIMESTAMP,
-                  completed_at = CASE WHEN $2 THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE completed_at END,
-                  updated_at = CURRENT_TIMESTAMP
-                WHERE id = $3 AND workspace_id = $4
-              `).run(status.status, status.isDone, link.id, link.workspace_id);
-              if (status.isDone && link.task_status !== "done") {
-                const updated = await database.prepare(`
-                  UPDATE product_implementation_steps step
-                  SET status = 'done', updated_at = CURRENT_TIMESTAMP
-                  FROM product_implementations implementation
-                  WHERE step.id = $1 AND step.implementation_id = implementation.id
-                    AND implementation.workspace_id = $2 AND step.status != 'done'
-                  RETURNING step.id
-                `).get(link.task_id, link.workspace_id);
-                if (updated) {
-                  engineeringIssuesCompleted += 1;
-                  await writeAuditLog({
-                    workspaceId: link.workspace_id,
-                    actorId: `integration:${link.provider}`,
-                    action: `task.completed_from_${link.provider}`,
-                    diff: {
-                      taskId: link.task_id,
-                      implementationId: link.implementation_id,
-                      issueKey: link.external_key
-                    }
-                  });
-                }
-              }
-            });
-          } catch (error) {
-            engineeringIssueFailures += 1;
-            await database.prepare(`
-              UPDATE product_external_issue_links
-              SET last_error = $1, last_synced_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-              WHERE id = $2 AND workspace_id = $3
-            `).run(error.message.slice(0, 500), link.id, link.workspace_id);
-          }
-        }));
-      }
+      const engineeringSync = await syncEngineeringIssueLinks();
+      const engineeringIssuesCompleted = engineeringSync.completed;
+      const engineeringIssueFailures = engineeringSync.failures;
 
       const reminders = await database.prepare(`
         SELECT i.workspace_id, i.id AS implementation_id, s.id AS task_id, s.title,
@@ -3722,7 +3961,7 @@ function installProductRoutes(app, db, isProduction) {
           LIMIT 50
           FOR UPDATE SKIP LOCKED
         )
-        RETURNING id, workspace_id, implementation_id, event_id, action_type, payload
+        RETURNING id, workspace_id, implementation_id, event_id, action_type, payload, decided_by
       `).all();
       let actionsProcessed = 0;
       let actionFailures = 0;
@@ -3914,6 +4153,71 @@ function installProductRoutes(app, db, isProduction) {
                   workspace_id = excluded.workspace_id, updated_at = CURRENT_TIMESTAMP
               `).run(action.implementation_id, action.workspace_id, String(dealResult.id));
             }
+          } else if (action.action_type === "jira.issue.create" || action.action_type === "linear.issue.create") {
+            const provider = action.action_type === "jira.issue.create" ? "jira" : "linear";
+            const payload = action.payload;
+            const taskId = validId(payload.taskId);
+            if (payload.purpose !== "engineering_issue_create" || payload.provider !== provider || !taskId
+              || typeof payload.title !== "string" || typeof payload.description !== "string"
+              || typeof payload.customerName !== "string") {
+              throw new Error("The approved engineering issue action is invalid.");
+            }
+            const existingLink = await database.prepare(`
+              SELECT external_issue_id, external_key, external_url
+              FROM product_external_issue_links
+              WHERE workspace_id = $1 AND task_id = $2 AND provider = $3
+              FOR UPDATE
+            `).get(action.workspace_id, taskId, provider);
+            if (!existingLink) {
+              const task = await database.prepare(`
+                SELECT step.title, step.description, step.due_at, implementation.customer_name,
+                  implementation.projected_go_live_date
+                FROM product_implementation_steps step
+                JOIN product_implementations implementation ON implementation.id = step.implementation_id
+                WHERE step.id = $1 AND implementation.id = $2 AND implementation.workspace_id = $3
+                  AND implementation.archived_at IS NULL AND step.status != 'done'
+              `).get(taskId, action.implementation_id, action.workspace_id);
+              if (!task || task.title !== payload.title || (task.description || "") !== payload.description
+                || task.customer_name !== payload.customerName
+                || (task.projected_go_live_date || "") !== payload.goLiveDate
+                || (task.due_at || "") !== payload.taskDueAt) {
+                throw new Error("The task changed after approval. Reject this stale action and prepare a fresh issue for review.");
+              }
+              const integration = await database.prepare(`
+                SELECT access_token_cipher, configuration_json
+                FROM product_workspace_integrations
+                WHERE workspace_id = $1 AND provider = $2
+              `).get(action.workspace_id, provider);
+              if (!integration) throw new Error(`${provider === "jira" ? "Jira" : "Linear"} is no longer connected.`);
+              const token = decryptIntegrationValue(integration.access_token_cipher);
+              const issueInput = {
+                config: integrationConfiguration(integration),
+                token,
+                title: payload.title,
+                description: payload.description,
+                customerName: payload.customerName,
+                goLiveDate: payload.goLiveDate,
+                taskDueAt: payload.taskDueAt
+              };
+              const issue = provider === "jira"
+                ? await createJiraIssue(issueInput)
+                : await createLinearIssue(issueInput);
+              const inserted = await database.prepare(`
+                INSERT INTO product_external_issue_links
+                  (workspace_id, task_id, provider, external_issue_id, external_key,
+                    external_url, last_status, created_by)
+                VALUES ($1, $2, $3, $4, $5, $6, 'open', $7)
+                ON CONFLICT (task_id, provider) DO NOTHING
+                RETURNING id
+              `).get(action.workspace_id, taskId, provider, issue.id, issue.key, issue.url, action.decided_by);
+              if (!inserted) {
+                const reconciledLink = await database.prepare(`
+                  SELECT external_issue_id FROM product_external_issue_links
+                  WHERE workspace_id = $1 AND task_id = $2 AND provider = $3
+                `).get(action.workspace_id, taskId, provider);
+                if (!reconciledLink) throw new Error("The external issue was created but Relay could not reconcile its link. Check the provider before retrying.");
+              }
+            }
           } else {
             throw new Error("Unsupported external action type.");
           }
@@ -3928,18 +4232,20 @@ function installProductRoutes(app, db, isProduction) {
             "slack.send": "slack_sent_at",
             "hubspot.upsert_deal": "hubspot_synced_at"
           }[action.action_type];
-          try {
-            await database.prepare(`
-              UPDATE product_workspace_events
-              SET ${eventDeliveryColumn} = CURRENT_TIMESTAMP
-              WHERE id = $1
-            `).run(action.event_id);
-          } catch (error) {
-            console.error(JSON.stringify({
-              event: "external_action_event_update_failed",
-              approval_id: action.id,
-              message: safeDeliveryError(error)
-            }));
+          if (eventDeliveryColumn) {
+            try {
+              await database.prepare(`
+                UPDATE product_workspace_events
+                SET ${eventDeliveryColumn} = CURRENT_TIMESTAMP
+                WHERE id = $1
+              `).run(action.event_id);
+            } catch (error) {
+              console.error(JSON.stringify({
+                event: "external_action_event_update_failed",
+                approval_id: action.id,
+                message: safeDeliveryError(error)
+              }));
+            }
           }
           try {
             await writeAuditLog({
@@ -4128,6 +4434,69 @@ function installProductRoutes(app, db, isProduction) {
       res.setHeader("Content-Disposition", 'attachment; filename="relay-implementation-portfolio.csv"');
       res.setHeader("Cache-Control", "no-store");
       return res.send(csv);
+    });
+
+  app.get("/api/product/reports/operations", requireSession, async (req, res) => {
+    const report = await loadOperationsReport(
+      req.product.workspaceId,
+      req.product.planDetails.features
+    );
+    return res.json({ report });
+  });
+
+  app.post("/api/product/reports/operations/share", sameOrigin, requireSession,
+    limitRequests("operations-report-share", 5, 15 * 60 * 1000, "Too many report share requests. Please wait before trying again."),
+    async (req, res) => {
+      if (!req.product.capabilities.administerWorkspace) {
+        return sendError(res, 403, "Only a workspace admin can prepare an external report.");
+      }
+      if (!requirePlanFeature(req, res, "slackAlerts", "Slack report sharing")) return;
+      const slack = await database.prepare(`
+        SELECT provider FROM product_workspace_integrations
+        WHERE workspace_id = $1 AND provider = 'slack' AND webhook_url_cipher != ''
+      `).get(req.product.workspaceId);
+      if (!slack) return sendError(res, 409, "Connect Slack before preparing a report for review.");
+      const report = await loadOperationsReport(
+        req.product.workspaceId,
+        req.product.planDetails.features
+      );
+      const approvalId = await database.transaction(async () => {
+        const event = await database.prepare(`
+          INSERT INTO product_workspace_events
+            (event_key, workspace_id, event_type, status, payload, processed_at)
+          VALUES ($1, $2, 'operations.report.pending_review', 'sent', $3::jsonb, CURRENT_TIMESTAMP)
+          RETURNING id
+        `).get(
+          `operations.report:${req.product.workspaceId}:${randomUUID()}`,
+          req.product.workspaceId,
+          JSON.stringify({ generatedAt: report.generatedAt })
+        );
+        const queuedApprovalId = await enqueueExternalActionApproval({
+          workspaceId: req.product.workspaceId,
+          implementationId: null,
+          eventId: event.id,
+          actionType: "slack.send",
+          payload: {
+            purpose: "operations_report",
+            reportGeneratedAt: report.generatedAt,
+            message: report.shareText
+          }
+        });
+        await writeAuditLog({
+          workspaceId: req.product.workspaceId,
+          actorId: `user:${req.product.userId}`,
+          actorEmail: req.product.email,
+          ipAddress: req.ip,
+          action: "operations_report.prepared_for_approval",
+          diff: { approvalId: queuedApprovalId }
+        });
+        return queuedApprovalId;
+      });
+      return res.status(202).json({
+        queued: true,
+        approvalId,
+        message: "The aggregate report is waiting for Slack approval. Nothing has been shared."
+      });
     });
 
   app.get("/api/product/audit-logs", requireSession, async (req, res) => {

@@ -38,6 +38,7 @@ const state = {
   implementationFilters: { search: "", status: "all", owner: "all", attention: "all" },
   implementationListMode: "active",
   financialDashboard: null,
+  operationsReport: null,
   activeTimeTimer: null,
   auditLogEvents: [],
   auditLogCursor: null,
@@ -677,7 +678,26 @@ function renderHelpMessages() {
 }
 
 function rayDemoReply(message) {
-  return window.relayHelpReply(message);
+  if (!isWorkspaceDemo) return window.relayHelpReply(message);
+  const tasks = state.data.workQueueTasks || [];
+  const integrations = state.data.integrations || [];
+  const workspaceContext = {
+    metrics: {
+      activeImplementations: (state.data.implementations || []).length,
+      openTasks: Number(state.data.workQueueTaskTotal) || tasks.length,
+      blockedTasks: tasks.filter((task) => task.is_blocked).length,
+      overdueTasks: tasks.filter((task) => task.due_at && task.due_at < new Date().toISOString().slice(0, 10)).length,
+      implementationsMissingInputs: (state.data.implementations || []).filter((item) => Number(item.missing_inputs) > 0).length,
+      pendingApprovals: null,
+      failedSyncs: integrations.filter((item) => item.last_sync_error || item.hubspot_onboarding_last_error).length
+    },
+    blockedItems: tasks.filter((task) => task.is_blocked).slice(0, 3).map((task) => ({
+      title: task.title,
+      customerName: task.customer_name
+    })),
+    syncFailures: []
+  };
+  return window.relayHelpReply(message, workspaceContext);
 }
 
 window.relayDemoReply = rayDemoReply;
@@ -734,11 +754,13 @@ async function loadWorkspace() {
   if (dirtyScopes.size && !confirmDiscardChanges()) return false;
   data.processes = data.processes.filter((process) => !deletedProcessIds.has(Number(process.id)));
   state.data = data;
+  state.operationsReport = null;
   if (state.selectedProcessId !== null
     && !data.processes.some((process) => Number(process.id) === Number(state.selectedProcessId))) {
     clearSelectedProcess();
   }
   renderWorkspace();
+  await loadOperationsReport();
   if (data.role === "executive_viewer") {
     setView(data.plan?.features.financialProtection && data.capabilities?.viewFinancials ? "financials" : "guide");
   }
@@ -1146,6 +1168,62 @@ function renderPortfolio() {
     : '<p class="empty-state">Start an implementation to see portfolio health. The dashboard needs a little current before it can show a signal.</p>';
 }
 
+function renderOperationsReport() {
+  const report = state.operationsReport;
+  const metrics = document.getElementById("operations-report-metrics");
+  if (!report || !metrics) return;
+  metrics.innerHTML = [
+    ["Active implementations", report.metrics.activeImplementations],
+    ["Open tasks", report.metrics.openTasks],
+    ["Blocked tasks", report.metrics.blockedTasks],
+    ["Overdue tasks", report.metrics.overdueTasks],
+    ["Missing required information", report.metrics.implementationsMissingInputs],
+    ["Actions awaiting review or delivery", report.metrics.pendingApprovals],
+    ["Integration sync failures", report.metrics.failedSyncs],
+    ["Notification delivery failures", report.metrics.failedDeliveries]
+  ].map(([label, value]) => `<article class="metric-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></article>`).join("");
+  document.getElementById("operations-report-attention").innerHTML = report.attention
+    .map((item) => `<article class="list-row"><p>${escapeHtml(item)}</p></article>`).join("");
+  document.getElementById("operations-report-generated-at").textContent =
+    `Snapshot generated ${new Date(report.generatedAt).toLocaleString()}. Internal operational counts only.`;
+  const share = document.getElementById("share-operations-report");
+  const slackConnected = (state.data.integrations || []).some((integration) =>
+    integration.provider === "slack" && integration.has_slack_webhook);
+  share.hidden = !state.data.capabilities?.administerWorkspace
+    || (!isWorkspaceDemo && (!state.data.plan?.features?.slackAlerts || !slackConnected));
+  share.disabled = isWorkspaceDemo;
+  share.textContent = isWorkspaceDemo ? "Sample only · sharing disabled" : "Prepare Slack report for approval";
+  share.title = isWorkspaceDemo ? "Sample data is not connected to Slack." : "";
+}
+
+async function loadOperationsReport() {
+  const status = document.getElementById("operations-report-status");
+  try {
+    if (isWorkspaceDemo) {
+      const implementations = state.data.implementations || [];
+      const integrations = state.data.integrations || [];
+      state.operationsReport = window.RelayOperationsReport.buildOperationsReport({
+        activeImplementations: implementations.length,
+        openTasks: implementations.reduce((total, item) => total + (Number(item.open_steps) || 0), 0),
+        blockedTasks: implementations.reduce((total, item) => total + (Number(item.blocked_steps) || 0), 0),
+        overdueTasks: implementations.reduce((total, item) => total + (Number(item.overdue_steps) || 0), 0),
+        implementationsMissingInputs: implementations.filter((item) => Number(item.missing_inputs) > 0).length,
+        pendingApprovals: 0,
+        failedSyncs: integrations.filter((item) => item.last_sync_error || item.hubspot_onboarding_last_error).length,
+        failedDeliveries: 0
+      });
+    } else {
+      const result = await api("/api/product/reports/operations");
+      state.operationsReport = result.report;
+    }
+    status.textContent = "";
+    renderOperationsReport();
+  } catch (error) {
+    status.textContent = error.message;
+    status.setAttribute("role", "alert");
+  }
+}
+
 function renderNotificationSettings() {
   const settings = state.data.notificationSettings || { email_enabled: false, reminder_days_before: 2 };
   document.getElementById("notifications-email-enabled").checked = settings.email_enabled;
@@ -1186,12 +1264,17 @@ function renderIntegrations() {
           ? `Connected · ${linear.configuration_json?.teamName || "Linear team"}`
           : isConnected ? "Connected" : "Not connected";
     const oauthProvider = provider === "hubspot" || provider === "salesforce";
+    const canSync = isConnected && ["hubspot", "salesforce", "jira", "linear"].includes(provider)
+      && state.data.capabilities?.administerWorkspace;
     return `<div class="list-row"><div><strong>${name}</strong><small>${escapeHtml(stateLabel)}</small></div>
-      ${connected.has(provider)
-        ? `<button class="text-button" type="button" data-disconnect-integration="${provider}" ${!state.data.capabilities?.administerWorkspace ? "disabled" : ""}>${isWorkspaceDemo ? "Clear preview" : "Disconnect"}</button>`
-        : oauthProvider
-          ? `<button class="button secondary" type="button" data-connect-integration="${provider}" ${!state.data.capabilities?.administerWorkspace ? "disabled" : ""}>${isWorkspaceDemo ? "Preview connection" : `Connect ${name}`}</button>`
-          : `<span class="muted">${isWorkspaceDemo ? "Preview only" : "Configure below"}</span>`}</div>`;
+      <div class="button-row">
+        ${connected.has(provider)
+          ? `<button class="text-button" type="button" data-disconnect-integration="${provider}" ${!state.data.capabilities?.administerWorkspace ? "disabled" : ""}>${isWorkspaceDemo ? "Clear preview" : "Disconnect"}</button>`
+          : oauthProvider
+            ? `<button class="button secondary" type="button" data-connect-integration="${provider}" ${!state.data.capabilities?.administerWorkspace ? "disabled" : ""}>${isWorkspaceDemo ? "Preview connection" : `Connect ${name}`}</button>`
+            : `<span class="muted">${isWorkspaceDemo ? "Preview only" : "Configure below"}</span>`}
+        ${canSync ? `<button class="button secondary" type="button" data-sync-integration="${provider}">${isWorkspaceDemo ? "Preview sync" : "Sync now"}</button>` : ""}
+      </div></div>`;
   }).join("");
   const handoffPanel = document.getElementById("hubspot-handoff-panel");
   handoffPanel.hidden = isWorkspaceDemo || !connected.has("hubspot");
@@ -1834,21 +1917,39 @@ function renderExternalActionApprovals() {
       const emailBody = typeof payload.text === "string"
         ? payload.text.replace(/([?&]token=)[^\s&]+/gi, "$1[hidden]")
         : "";
+      const engineeringIssueAction = ["jira.issue.create", "linear.issue.create"].includes(action.action_type);
       const preview = action.action_type === "email.send"
         ? `<p><strong>To:</strong> ${escapeHtml(Array.isArray(payload.to) ? payload.to.join(", ") : "")}</p>
           <p><strong>Subject:</strong> ${escapeHtml(payload.subject)}</p><pre>${escapeHtml(emailBody)}</pre>
           ${emailBody !== payload.text ? '<small>The private link token is hidden here. Approval sends the full link.</small>' : ""}`
         : action.action_type === "slack.send"
           ? `<pre>${escapeHtml(payload.message)}</pre>`
-          : `<p><strong>Target:</strong> ${payload.dealId ? `Update HubSpot deal ${escapeHtml(payload.dealId)}` : "Create a HubSpot deal"}</p>
-            <pre>${escapeHtml(JSON.stringify(payload.properties || {}, null, 2))}</pre>`;
+          : engineeringIssueAction
+            ? `<p><strong>Provider:</strong> ${payload.provider === "jira" ? "Jira" : "Linear"}</p>
+              <p><strong>Task:</strong> ${escapeHtml(payload.title)}</p>
+              <p><strong>Customer implementation:</strong> ${escapeHtml(payload.customerName)}</p>
+              <p><strong>Task due:</strong> ${escapeHtml(payload.taskDueAt || "Not set")} · <strong>Projected go-live:</strong> ${escapeHtml(payload.goLiveDate || "Not set")}</p>
+              <pre>${escapeHtml(payload.description || "No task description provided.")}</pre>
+              <small>Approval creates an issue in the selected provider. Financial data is excluded.</small>`
+            : `<p><strong>Target:</strong> ${payload.dealId ? `Update HubSpot deal ${escapeHtml(payload.dealId)}` : "Create a HubSpot deal"}</p>
+              <pre>${escapeHtml(JSON.stringify(payload.properties || {}, null, 2))}</pre>`;
       const retryWarning = action.status === "failed" || staleProcessing
-        ? "<p class=\"status\">The previous attempt may have reached the destination. Check before approving a retry.</p>"
+        ? `<p class="status">${engineeringIssueAction
+          ? "The previous attempt may have created an issue. Check the provider before approving a retry."
+          : "The previous attempt may have reached the destination. Check before approving a retry."}</p>`
         : "";
       const actionLabel = payload.purpose === "customer_portal_invitation"
         ? "Customer portal invitation"
         : payload.purpose === "customer_task_delegation"
           ? "Scoped customer task invitation"
+          : payload.purpose === "operations_report"
+            ? "Operations report for Slack"
+            : payload.purpose === "slack_connection_test"
+              ? "Slack connection test"
+              : action.action_type === "jira.issue.create"
+                ? "Jira issue creation"
+                : action.action_type === "linear.issue.create"
+                  ? "Linear issue creation"
         : action.action_type;
       const stateDescription = action.status === "approved"
         ? "<small>Approved and waiting for Relay to send.</small>"
@@ -1869,7 +1970,9 @@ function renderExternalActionApprovals() {
           <details><summary>Review exact action</summary>${preview}</details>
         </div>
         ${canDecide ? `<div class="action-buttons">
-          <button class="button primary" type="button" data-external-action-decision="${action.id}" data-decision="approve">${action.status === "pending" ? "Approve & send" : "Approve retry"}</button>
+          <button class="button primary" type="button" data-external-action-decision="${action.id}" data-decision="approve">${action.status === "pending"
+            ? engineeringIssueAction ? "Approve & create issue" : payload.purpose === "operations_report" ? "Approve & share" : "Approve & send"
+            : "Approve retry"}</button>
           <button class="button secondary" type="button" data-external-action-decision="${action.id}" data-decision="reject">Reject</button>
         </div>` : ""}
       </article>`;
@@ -2252,6 +2355,7 @@ function renderRequirements() {
 function renderWorkspace() {
   renderPlanSummary();
   renderOverview();
+  renderOperationsReport();
   renderPortfolio();
   renderProcesses();
   renderTemplates();
@@ -2573,8 +2677,8 @@ async function openImplementation(implementationId) {
                       .map((provider) => `<option value="${provider}">${provider === "jira" ? "Jira" : "Linear"}</option>`).join("")}
                   </select>
                 </label>
-                <button class="text-button" type="button" data-engineering-escalate="${step.id}" data-engineering-implementation="${implementation.id}">Escalate to engineering</button>
-                <small>Only the task, customer name, due date, and projected go-live date are sent. Financial details are excluded.</small>
+                <button class="text-button" type="button" data-engineering-escalate="${step.id}" data-engineering-implementation="${implementation.id}">Prepare issue for approval</button>
+                <small>Relay queues the task, customer name, due date, and projected go-live date for admin review. No issue is created before approval; financial details are excluded.</small>
               ` : engineeringProviders.length ? "" : "<small>Ask a workspace admin to configure Jira or Linear.</small>"}
             ` : ""}
             <p data-engineering-status="${step.id}" role="status" aria-live="polite"></p>
@@ -2999,8 +3103,28 @@ document.getElementById("capacity-form").addEventListener("submit", async (event
 document.getElementById("integration-list").addEventListener("click", async (event) => {
   const connect = event.target.closest("[data-connect-integration]");
   const disconnect = event.target.closest("[data-disconnect-integration]");
-  if (!connect && !disconnect) return;
+  const sync = event.target.closest("[data-sync-integration]");
+  if (!connect && !disconnect && !sync) return;
   try {
+    if (sync) {
+      const status = document.getElementById("integration-status");
+      if (isWorkspaceDemo) {
+        status.textContent = "Sample only: no CRM records or issue statuses were fetched.";
+        return;
+      }
+      sync.disabled = true;
+      status.textContent = `Syncing ${sync.dataset.syncIntegration}...`;
+      const result = await api(`/api/product/integrations/${sync.dataset.syncIntegration}/sync`, {
+        method: "POST",
+        body: {}
+      });
+      await refreshWorkspace();
+      await loadExternalActionApprovals();
+      status.textContent = result.checked !== undefined
+        ? `Checked ${result.checked} linked issue${result.checked === 1 ? "" : "s"}; ${result.completed || 0} task${result.completed === 1 ? "" : "s"} completed from provider status; ${result.failures || 0} sync failure${result.failures === 1 ? "" : "s"}.`
+        : `${result.created || 0} new implementation${result.created === 1 ? "" : "s"} imported${result.failed ? `; ${result.failed} import${result.failed === 1 ? "" : "s"} need attention` : ""}. Any customer invitations remain in the approval queue.`;
+      return;
+    }
     if (connect) {
       const { authorizationUrl } = await api(`/api/product/integrations/${connect.dataset.connectIntegration}/connect`, {
         method: "POST",
@@ -3191,11 +3315,35 @@ document.getElementById("slack-test-alert").addEventListener("click", async (eve
   try {
     const result = await api("/api/product/integrations/slack/test", { method: "POST", body: {} });
     status.textContent = result.message;
+    await loadExternalActionApprovals();
   } catch (error) {
     status.textContent = error.message;
   } finally {
     button.disabled = !state.data.capabilities?.administerWorkspace
       || !(state.data.integrations || []).some((item) => item.provider === "slack" && item.has_slack_webhook);
+  }
+});
+
+document.getElementById("refresh-operations-report").addEventListener("click", () => {
+  loadOperationsReport();
+});
+document.getElementById("share-operations-report").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  const status = document.getElementById("operations-report-status");
+  if (isWorkspaceDemo) {
+    status.textContent = "Sample only: no report was sent or queued for external sharing.";
+    return;
+  }
+  button.disabled = true;
+  status.textContent = "Preparing the aggregate report for admin review...";
+  try {
+    const result = await api("/api/product/reports/operations/share", { method: "POST", body: {} });
+    await loadExternalActionApprovals();
+    status.textContent = result.message;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    renderOperationsReport();
   }
 });
 document.getElementById("slack-disconnect").addEventListener("click", async (event) => {
@@ -4206,7 +4354,8 @@ document.getElementById("implementation-step-list").addEventListener("click", as
         body: { provider }
       });
       await openImplementation(implementationId);
-      showToast(`Created ${result.issueKey} in ${provider === "jira" ? "Jira" : "Linear"}.`);
+      await loadExternalActionApprovals();
+      showToast(result.message || "Issue creation is waiting for workspace approval. No issue has been created.");
     } catch (error) {
       status.textContent = error.message;
       status.setAttribute("role", "alert");

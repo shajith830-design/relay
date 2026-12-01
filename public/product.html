@@ -12,6 +12,7 @@
   <script src="implementation-work-queue.js" defer></script>
   <script src="implementation-governance.js" defer></script>
   <script src="financial-operations.js" defer></script>
+  <script src="operations-report.js" defer></script>
   <script src="product-demo.js" defer></script>
   <script src="relay-help.js" defer></script>
   <script src="relay-justonecx.js" defer></script>
@@ -179,6 +180,19 @@
           <ol class="work-queue-list" id="work-queue-list"></ol>
           <p class="work-queue-footnote" id="work-queue-footnote"></p>
         </section>
+        <section class="panel operations-report-panel" id="operations-report-panel" aria-labelledby="operations-report-title">
+          <div class="panel-heading">
+            <div><p class="eyebrow">Evidence-based snapshot</p><h2 id="operations-report-title">Operations report</h2><p>Generated from current Relay records when this workspace loads. This internal summary excludes customer names, credentials, and financial data.</p></div>
+            <button class="button secondary" id="refresh-operations-report" type="button">Refresh report</button>
+          </div>
+          <div id="operations-report-metrics" class="metric-grid" aria-live="polite"></div>
+          <div id="operations-report-attention" class="list-stack"></div>
+          <div class="button-row">
+            <button class="button secondary" id="share-operations-report" type="button" data-role-capability="administerWorkspace">Prepare Slack report for approval</button>
+            <p id="operations-report-status" class="status" role="status" aria-live="polite"></p>
+          </div>
+          <small id="operations-report-generated-at" class="muted"></small>
+        </section>
         <section class="panel getting-started" id="getting-started" aria-labelledby="getting-started-title" data-role-capability="administerWorkspace" hidden>
           <div class="panel-heading">
             <div><p class="eyebrow">Your first customer path · 3 steps</p><h2 id="getting-started-title">Build a process. Reuse it. Start customer work.</h2><p>Begin with the work your team already does. You can tune settings and integrations when they become useful.</p></div>
@@ -249,14 +263,14 @@
           <section class="panel guide-step" aria-labelledby="guide-connect-title">
             <p class="guide-step-label">Step 7</p>
             <h3 id="guide-connect-title">Configure your workspace</h3>
-            <p>Workspace admins can invite teammates and assign roles in <strong>Settings</strong>. Implementation Managers run customer work and change orders; Contributors update tasks, messages, and time entries; Executive Viewers see read-only portfolio and financial summaries. Admins manage members, integrations, rates, and budgets. Growth and Custom admins can configure the HubSpot onboarding handoff. Custom admins can also connect Salesforce SKU onboarding and Jira or Linear issue sync after configuring those provider accounts.</p>
+            <p>Workspace admins can invite teammates and assign roles in <strong>Settings</strong>. Implementation Managers run customer work and change orders; Contributors update tasks, messages, and time entries; Executive Viewers see read-only portfolio and financial summaries. Admins manage members, integrations, rates, and budgets. Growth and Custom admins can configure the HubSpot onboarding handoff. Custom admins can also connect Salesforce SKU onboarding and Jira or Linear issue sync after configuring those provider accounts. Use <strong>Sync now</strong> to reconcile configured imports or linked issue statuses; outbound issue creation and Slack sharing wait in the external-action approval queue.</p>
             <p>Email reminders and customer invitations require the email service to be configured for your workspace. Check the connection status in Relay; sample-workspace changes do not contact HubSpot or send email.</p>
             <button class="button secondary" type="button" data-go="settings">Open Settings</button>
           </section>
           <section class="panel guide-step" aria-labelledby="guide-help-title">
             <p class="guide-step-label">Any time</p>
             <h3 id="guide-help-title">Ask Ray when you need a pointer</h3>
-            <p>Open Ray from the button in the lower corner and ask a question such as "How do I start an implementation?" or "What is a process map for?" Ray provides built-in Relay product guidance; it does not inspect your workspace or make changes for you.</p>
+            <p>Open Ray from the button in the lower corner and ask a question such as "How do I start an implementation?" or "What needs attention in my workspace?" Ray uses built-in Relay guidance and a limited set of your workspace’s task and sync status when answering current-status questions. It does not use an external AI service, change records, or contact anyone.</p>
             <p>For account-specific issues, contact Relay support. Never paste passwords, access tokens, or customer secrets into Ray or a customer-information request.</p>
           </section>
         </div>
@@ -925,13 +939,13 @@
           <section id="slack-alert-panel" class="integration-handoff" data-plan-feature="slackAlerts" data-role-capability="administerWorkspace" hidden aria-labelledby="slack-alert-title">
             <h3 id="slack-alert-title">Configure Slack workspace alerts</h3>
             <p id="slack-preview-note" class="empty-state" hidden>Preview only: these controls show the Custom plan option. Slack is not connected here; nothing is saved or sent.</p>
-            <p id="slack-alert-description">Relay sends selected implementation and budget alerts to this Slack channel. The incoming webhook is encrypted before it is saved. Customer credentials are never included in Slack messages.</p>
+            <p id="slack-alert-description">Relay prepares selected implementation and budget alerts for admin approval before sending them to this Slack channel. The incoming webhook is encrypted before it is saved. Customer credentials are never included in Slack messages.</p>
             <p id="slack-webhook-state" class="muted" role="status" aria-live="polite"></p>
             <form id="slack-alert-form" class="inline-form vertical">
               <div class="field"><label for="slack-webhook-url">Slack incoming webhook URL</label><input id="slack-webhook-url" type="url" autocomplete="off" placeholder="https://hooks.slack.com/services/…" required></div>
               <div class="button-row">
                 <button class="button secondary" type="submit">Save or replace webhook</button>
-                <button class="button secondary" id="slack-test-alert" type="button">Send test alert</button>
+                <button class="button secondary" id="slack-test-alert" type="button">Prepare test alert</button>
                 <button class="text-button danger-text" id="slack-disconnect" type="button">Disconnect Slack</button>
               </div>
               <p id="slack-alert-status" class="appearance-status" role="status" aria-live="polite"></p>
@@ -1056,7 +1070,7 @@
         </section>
         <section class="panel" id="external-action-approval-panel" data-role-capability="administerWorkspace">
           <div class="panel-heading">
-            <div><h2>External action approvals</h2><p>Review each scheduled email, Slack message, or HubSpot update before Relay sends or changes anything.</p></div>
+            <div><h2>External action approvals</h2><p>Review each customer email, Slack message, HubSpot update, or Jira/Linear issue creation before Relay sends or changes anything.</p></div>
             <button class="button secondary" id="refresh-external-action-approvals" type="button">Refresh approvals</button>
           </div>
           <div id="external-action-approval-list" class="list-stack" role="log" aria-live="polite"></div>
@@ -1070,7 +1084,7 @@
           <div class="help-brand"><img class="ray-logo" src="assets/Ray%20Robot%20Mascot%20Logo%20%281%29.png" alt=""><span><p class="eyebrow">Your Relay guide</p><h2 id="help-title">Ask Ray</h2></span></div>
           <button class="help-icon-button" id="help-close" type="button" aria-label="Close Ray">×</button>
         </header>
-        <p class="help-privacy-note" id="help-privacy-note">Ray uses built-in Relay product guidance, not an external AI service. Your conversation is saved to your Relay account until you clear it. Don’t share passwords or secrets.</p>
+        <p class="help-privacy-note" id="help-privacy-note">Ray uses built-in guidance and limited workspace status for current-status questions; no external AI service is used. Your conversation is saved to your Relay account until you clear it. Don’t share passwords or secrets.</p>
         <div class="help-messages" id="help-messages" role="log" aria-live="polite" aria-relevant="additions text">
           <p class="help-empty">Hi! I can explain Relay’s features and guide you through using them. What would you like help with?</p>
         </div>

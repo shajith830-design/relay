@@ -29,6 +29,7 @@ function createWorkspaceLoader() {
     confirmDiscardChanges: () => dirtyScopes.size === 0,
     clearSelectedProcess: () => {},
     api: () => new Promise((resolve) => requests.push(resolve)),
+    loadOperationsReport: async () => {},
     renderWorkspace: () => rendered.push(state.data),
     setView: () => {},
     state,

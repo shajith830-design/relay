@@ -76,6 +76,7 @@ const ADMIN_WRITE_PATHS = [
   /^\/api\/product\/team-members(?:\/|$)/,
   /^\/api\/product\/capacity-plans$/,
   /^\/api\/product\/audit-logs(?:\/|$)/,
+  /^\/api\/product\/reports\/operations\/share$/,
   /^\/api\/product\/implementations\/\d+\/(?:archive|restore)$/,
   /^\/api\/product\/implementations\/\d+\/(?:financial-plan|budget)$/,
   /^\/api\/product\/implementations\/\d+$/
@@ -103,7 +104,8 @@ const EXECUTIVE_READ_PATHS = new Set([
   "/api/product/analytics/portfolio-margins",
   "/api/product/onboarding",
   "/api/product/preferences",
-  "/api/product/help-chat"
+  "/api/product/help-chat",
+  "/api/product/reports/operations"
 ]);
 
 const CONTRIBUTOR_READ_PATHS = new Set([
@@ -111,7 +113,8 @@ const CONTRIBUTOR_READ_PATHS = new Set([
   "/api/product/workspace",
   "/api/product/onboarding",
   "/api/product/preferences",
-  "/api/product/help-chat"
+  "/api/product/help-chat",
+  "/api/product/reports/operations"
 ]);
 
 const CONTRIBUTOR_IMPLEMENTATION_READ_PATHS = [
