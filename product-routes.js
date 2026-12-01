@@ -1541,7 +1541,7 @@ function installProductRoutes(app, db, isProduction) {
       features.enterpriseIntegrations
         ? database.prepare(`
           SELECT COUNT(*) AS count FROM (
-            SELECT id FROM product_external_issue_links
+            SELECT provider FROM product_external_issue_links
             WHERE workspace_id = $1 AND last_error != ''
             UNION ALL
             SELECT provider FROM product_workspace_integrations

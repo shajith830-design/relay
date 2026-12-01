@@ -12,7 +12,10 @@ Relay organizes onboarding work; it does not automatically configure a customer'
 
 ## Verified product boundaries
 
+- Starter includes up to 3 members, 5 active implementations, and 3 templates. Growth includes up to 10 members, 20 active implementations, and unlimited templates. Custom limits are agreed in writing.
 - HubSpot handoff is optional and requires provider setup and workspace-owner configuration for a pipeline, Closed Won stage, and Relay template.
+- Growth and Custom include HubSpot handoff and Slack alerts. Custom also supports Salesforce SKU-to-template mapping and Jira Cloud or Linear engineering issue sync; integrations require configured provider accounts, credentials, and scheduled processing. Engineering issue links are internal to the workspace.
+- Custom CSV/XLSX uploads are limited to scoped delegates on customer-visible tasks with a validation schema and configured malware scanning. Arbitrary attachments are not accepted.
 - Email reminders depend on email delivery and scheduled processing being configured.
 - Relay tracks budget, forecast, actual cost, margin notes, invoice status, and invoice reference. It does not generate invoices, accept payments, or connect to accounting systems.
 - The public sample workspace uses fictional data.

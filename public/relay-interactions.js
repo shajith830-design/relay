@@ -89,15 +89,15 @@
   const fitReason = document.getElementById("plan-fit-reason");
   const fitLink = document.getElementById("plan-fit-link");
   const featureNames = {
-    growth: "HubSpot handoff, Slack alerts, blocker and scope controls",
-    custom: "financial controls, Salesforce/Jira/Linear integrations, or validated file uploads"
+    growth: "HubSpot handoff, Slack alerts, full portfolio, blocker, and scope controls",
+    custom: "financial controls, Salesforce SKU mapping, Jira/Linear task sync, or validated CSV/XLSX uploads"
   };
 
   function updatePlanFit() {
     if (fitInputs.some((input) => !input.checkValidity())) {
       fitResult.dataset.plan = "invalid";
       fitName.textContent = "Check the numbers";
-      fitReason.textContent = "Use whole numbers greater than zero. Even a switchboard needs sensible limits.";
+      fitReason.textContent = "Use whole numbers greater than zero for a useful estimate.";
       fitLink.hidden = true;
       return;
     }
