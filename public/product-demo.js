@@ -1099,15 +1099,75 @@
     if ((match = path.match(/^\/api\/product\/implementations\/(\d+)\/launch-readiness$/)) && method === "PATCH") {
       const implementation = findImplementation(match[1]);
       if (!implementation) return Promise.reject(new Error("Implementation not found."));
-      implementation.success_criteria = String(body.successCriteria || "").trim();
-      implementation.acceptance_status = String(body.acceptanceStatus || "not_started");
-      implementation.test_plan = String(body.testPlan || "").trim();
-      implementation.training_status = String(body.trainingStatus || "not_started");
-      implementation.support_owner_name = String(body.supportOwnerName || "").trim();
-      implementation.support_owner_email = String(body.supportOwnerEmail || "").trim().toLowerCase();
-      implementation.rollback_plan = String(body.rollbackPlan || "").trim();
-      implementation.go_live_status = String(body.goLiveStatus || "not_ready");
+      const updates = {
+        success_criteria: String(body.successCriteria || "").trim(),
+        acceptance_status: String(body.acceptanceStatus || "not_started"),
+        test_plan: String(body.testPlan || "").trim(),
+        training_status: String(body.trainingStatus || "not_started"),
+        support_owner_name: String(body.supportOwnerName || "").trim(),
+        support_owner_email: String(body.supportOwnerEmail || "").trim().toLowerCase(),
+        rollback_plan: String(body.rollbackPlan || "").trim(),
+        go_live_status: String(body.goLiveStatus || "not_ready")
+      };
+      if (["ready", "launched"].includes(updates.go_live_status)) {
+        const readiness = window.RelayImplementationGovernance.assessLaunchReadiness({
+          ...implementation,
+          ...updates,
+          requirements: implementation.requirements,
+          steps: implementation.steps,
+          launchStakeholders: implementation.launchStakeholders,
+          launchRisks: implementation.launchRisks,
+          approvals: implementation.approvals
+        });
+        if (readiness.status === "blocked") {
+          return Promise.reject(new Error(`Launch readiness is not verified. ${readiness.checks
+            .filter((check) => check.state === "blocked")
+            .map((check) => `${check.label}: ${check.detail}`).join(" ")}`));
+        }
+      }
+      Object.assign(implementation, updates);
       return Promise.resolve(clone(body));
+    }
+    if ((match = path.match(/^\/api\/product\/implementations\/(\d+)\/change-orders$/)) && method === "POST") {
+      const implementation = findImplementation(match[1]);
+      if (!implementation) return Promise.reject(new Error("Implementation not found."));
+      const title = String(body.title || "").trim();
+      const scopeDescription = String(body.scopeDescription || "").trim();
+      const hasFee = typeof body.additionalFee === "number"
+        || (typeof body.additionalFee === "string" && body.additionalFee.trim());
+      const additionalFee = Number(body.additionalFee);
+      const timelineExtensionDays = body.timelineExtensionDays;
+      const taskIds = Array.isArray(body.taskIds) ? body.taskIds.map(Number) : [];
+      if (!title || title.length > 160 || !scopeDescription || scopeDescription.length > 4000
+        || !hasFee || !Number.isFinite(additionalFee) || additionalFee < 0
+        || Math.round(additionalFee * 100) !== additionalFee * 100
+        || !Number.isInteger(timelineExtensionDays) || timelineExtensionDays < 0 || timelineExtensionDays > 3650
+        || taskIds.length > 100 || new Set(taskIds).size !== taskIds.length
+        || taskIds.some((id) => !implementation.steps.some((step) => step.id === id && step.customer_visible))) {
+        return Promise.reject(new Error("Enter a title, scope, valid fee, timeline extension, and unique customer task selections."));
+      }
+      const changeOrder = {
+        id: nextId++,
+        title,
+        scope_description: scopeDescription,
+        additional_fee: additionalFee,
+        timeline_extension_days: timelineExtensionDays,
+        status: "draft",
+        task_ids: taskIds,
+        created_at: new Date().toISOString()
+      };
+      implementation.changeOrders ||= [];
+      implementation.changeOrders.unshift(changeOrder);
+      return Promise.resolve({ changeOrder: clone(changeOrder) });
+    }
+    if ((match = path.match(/^\/api\/product\/implementations\/(\d+)\/change-orders\/(\d+)\/send$/)) && method === "POST") {
+      const implementation = findImplementation(match[1]);
+      const changeOrder = implementation?.changeOrders?.find((order) => order.id === Number(match[2]));
+      if (!changeOrder || changeOrder.status !== "draft") {
+        return Promise.reject(new Error("Draft change order not found."));
+      }
+      changeOrder.status = "pending_client";
+      return Promise.resolve({ success: true, demo: true });
     }
     if ((match = path.match(/^\/api\/product\/implementations\/(\d+)\/sow$/)) && method === "PATCH") {
       const implementation = findImplementation(match[1]);

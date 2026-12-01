@@ -10,6 +10,7 @@
   <title>Relay | B2B SaaS customer onboarding workspace</title>
   <link rel="stylesheet" href="product.css">
   <script src="implementation-work-queue.js" defer></script>
+  <script src="implementation-governance.js" defer></script>
   <script src="product-demo.js" defer></script>
   <script src="relay-help.js" defer></script>
   <script src="relay-justonecx.js" defer></script>
@@ -493,6 +494,11 @@
                 <label class="implementation-field-wide">Scope description<textarea id="change-order-description" maxlength="4000" required></textarea></label>
                 <label class="implementation-field-wide">Locked tasks<select id="change-order-task-ids" multiple size="5"></select></label>
               </div>
+              <div class="governance-impact">
+                <p id="change-order-impact" class="form-status" role="status" aria-live="polite">Select customer tasks to see their recorded effort and any existing scope links.</p>
+                <button class="button secondary" id="build-change-order-draft" type="button">Draft from selected tasks</button>
+                <small>Relay summarizes recorded task evidence only. Review scope, fee, and timeline yourself; drafting never sends a change order.</small>
+              </div>
               <button class="button secondary" type="submit">Create change order</button>
               <p id="change-order-status" class="status" role="status" aria-live="polite"></p>
             </form>
@@ -726,6 +732,15 @@
               <span class="implementation-disclosure-label" aria-hidden="true">View details</span>
             </summary>
             <div class="implementation-collapsible-content">
+              <section class="governance-readiness" aria-labelledby="launch-evidence-heading">
+                <div class="panel-heading">
+                  <div><h4 id="launch-evidence-heading">Evidence-based launch check</h4>
+                    <p id="launch-evidence-summary">Checking recorded implementation evidence…</p>
+                  </div>
+                </div>
+                <ul id="launch-evidence-checks" class="governance-check-list" aria-live="polite"></ul>
+                <small>Relay checks recorded evidence; it does not approve customer acceptance, contractual scope, or the launch decision.</small>
+              </section>
               <div class="delivery-form-grid">
                 <details class="implementation-subsection" aria-labelledby="launch-checklist-heading">
                   <summary class="implementation-subsection-summary"><h4 id="launch-checklist-heading">Readiness checklist</h4><span class="implementation-subsection-toggle">Edit details</span></summary>

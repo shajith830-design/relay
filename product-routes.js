@@ -18,6 +18,7 @@ const { getPlanDetails } = require("./product-plans");
 const { relayHelpReply } = require("./public/relay-help");
 const { createJustOneCXIdentity } = require("./justonecx-identity");
 const { overdueCriticalClientTaskIds } = require("./implementation-scheduling");
+const { assessLaunchReadiness } = require("./public/implementation-governance");
 const {
   APPROVAL_STAGE_GATES,
   STAGE_GATE_ORDER,
@@ -1385,6 +1386,50 @@ function installProductRoutes(app, db, isProduction) {
       WHERE r.workspace_id = $2 AND (r.template_id IS NULL OR r.template_id = $3)
       ORDER BY r.id
     `).all(implementationId, workspaceId, templateId));
+  }
+
+  async function loadLaunchReadiness(implementationId, workspaceId, overrides = {}) {
+    const implementation = await database.prepare(`
+      SELECT id, template_id, success_criteria, acceptance_status, test_plan, training_status,
+        support_owner_name, support_owner_email, rollback_plan, go_live_status,
+        sow_scope, sow_milestones, target_launch_date
+      FROM product_implementations
+      WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL
+    `).get(implementationId, workspaceId);
+    if (!implementation) return null;
+    const [steps, requirements, launchStakeholders, launchRisks, approvals] = await Promise.all([
+      database.prepare(`
+        SELECT id, title, description, owner, assignee_email, status, due_at, estimated_duration_days
+        FROM product_implementation_steps
+        WHERE implementation_id = $1
+        ORDER BY position, id
+      `).all(implementationId),
+      implementationRequirements(implementationId, workspaceId, implementation.template_id),
+      database.prepare(`
+        SELECT approval_status FROM product_launch_stakeholders
+        WHERE implementation_id = $1
+        ORDER BY id
+      `).all(implementationId),
+      database.prepare(`
+        SELECT title, severity, status FROM product_launch_risks
+        WHERE implementation_id = $1
+        ORDER BY id
+      `).all(implementationId),
+      database.prepare(`
+        SELECT title, stage_gate, status FROM product_approval_requests
+        WHERE implementation_id = $1
+        ORDER BY id
+      `).all(implementationId)
+    ]);
+    return assessLaunchReadiness({
+      ...implementation,
+      ...overrides,
+      steps,
+      requirements,
+      launchStakeholders,
+      launchRisks,
+      approvals
+    });
   }
 
   app.use("/api/product", (req, res, next) => {
@@ -5263,6 +5308,14 @@ function installProductRoutes(app, db, isProduction) {
       } : {}),
       calendarEvents
     });
+    implementation.launchReadiness = assessLaunchReadiness({
+      ...implementation,
+      steps,
+      requirements,
+      launchStakeholders,
+      launchRisks,
+      approvals
+    });
     return res.json({ implementation });
   });
 
@@ -5541,7 +5594,28 @@ function installProductRoutes(app, db, isProduction) {
         WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL
         FOR UPDATE
       `).get(implementationId, req.product.workspaceId);
-      if (!previous) return false;
+      if (!previous) return { notFound: true };
+      if (["ready", "launched"].includes(goLiveStatus)) {
+        const readiness = await loadLaunchReadiness(implementationId, req.product.workspaceId, {
+          success_criteria: successCriteria,
+          acceptance_status: acceptanceStatus,
+          test_plan: testPlan,
+          training_status: trainingStatus,
+          support_owner_name: supportOwnerName,
+          support_owner_email: supportOwnerEmail,
+          rollback_plan: rollbackPlan
+        });
+        if (!readiness) return { notFound: true };
+        if (readiness.status === "blocked") {
+          const blockers = readiness.checks
+            .filter((check) => check.state === "blocked")
+            .map((check) => `${check.label}: ${check.detail}`);
+          return {
+            error: `Launch readiness is not verified. ${blockers.join(" ")}`,
+            status: 409
+          };
+        }
+      }
       await database.prepare(`
         UPDATE product_implementations
         SET success_criteria = $1, acceptance_status = $2, test_plan = $3, training_status = $4,
@@ -5570,9 +5644,10 @@ function installProductRoutes(app, db, isProduction) {
           }
         }
       });
-      return true;
+      return { success: true };
     });
-    if (!updated) return sendError(res, 404, "Implementation not found.");
+    if (updated.notFound) return sendError(res, 404, "Implementation not found.");
+    if (updated.error) return sendError(res, updated.status, updated.error);
     return res.json({
       successCriteria, acceptanceStatus, testPlan, trainingStatus,
       supportOwnerName, supportOwnerEmail, rollbackPlan, goLiveStatus

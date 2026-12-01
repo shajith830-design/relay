@@ -21,6 +21,7 @@ const state = {
   authMode: "login",
   inviteToken: new URLSearchParams(window.location.search).get("invite") || "",
   resetToken: new URLSearchParams(window.location.search).get("reset") || "",
+  currentImplementation: null,
   inviteUrl: "",
   user: null,
   workspace: null,
@@ -2227,6 +2228,20 @@ function renderWorkspace() {
   renderGettingStarted();
 }
 
+function renderLaunchEvidence(implementation) {
+  const report = implementation.launchReadiness
+    || window.RelayImplementationGovernance.assessLaunchReadiness(implementation);
+  document.getElementById("launch-evidence-summary").textContent = report.summary;
+  document.getElementById("launch-evidence-checks").innerHTML = report.checks.map((check) => {
+    const stateLabel = check.state === "passed" ? "Evidence recorded"
+      : check.state === "review" ? "Human review" : "Needs evidence";
+    return `<li class="governance-check ${check.state}">
+      <strong>${escapeHtml(check.label)} · ${stateLabel}</strong>
+      <span>${escapeHtml(check.detail)}</span>
+    </li>`;
+  }).join("");
+}
+
 async function openImplementation(implementationId) {
   if (dirtyScopes.size && !confirmDiscardChanges()) return false;
   const { implementation } = await api(`/api/product/implementations/${implementationId}`);
@@ -2236,6 +2251,8 @@ async function openImplementation(implementationId) {
     });
   }
   state.selectedImplementationId = implementation.id;
+  state.currentImplementation = implementation;
+  renderLaunchEvidence(implementation);
   const panel = document.getElementById("implementation-detail");
   panel.hidden = false;
   document.getElementById("implementation-detail-title").textContent = implementation.customer_name;
@@ -2605,6 +2622,21 @@ async function openImplementation(implementationId) {
   document.getElementById("change-order-task-ids").innerHTML = implementation.steps
     .filter((step) => step.customer_visible)
     .map((step) => `<option value="${step.id}">${escapeHtml(step.title)}</option>`).join("");
+  const changeOrderTaskSelect = document.getElementById("change-order-task-ids");
+  const changeOrderImpact = document.getElementById("change-order-impact");
+  changeOrderTaskSelect.onchange = () => {
+    const taskIds = [...changeOrderTaskSelect.selectedOptions].map((option) => option.value);
+    if (!taskIds.length) {
+      changeOrderImpact.textContent = "Select customer tasks to see their recorded effort and any existing scope links.";
+      return;
+    }
+    const impact = window.RelayImplementationGovernance.summarizeScopeImpact(implementation, taskIds);
+    const covered = impact.coveredTaskTitles.length
+      ? ` Already linked to active scope: ${impact.coveredTaskTitles.join(", ")}.`
+      : "";
+    changeOrderImpact.textContent = `${impact.taskCount} task(s) selected; ${impact.estimatedWorkDays} recorded task-day(s). This is not a calendar-delay forecast.${covered}`;
+  };
+  changeOrderTaskSelect.dispatchEvent(new Event("change"));
   document.getElementById("change-order-list").innerHTML = (implementation.changeOrders || []).length
     ? implementation.changeOrders.map((order) => `
       <article class="list-row">
@@ -4442,6 +4474,69 @@ document.getElementById("customer-contact-form").addEventListener("submit", asyn
   }
 });
 
+document.getElementById("change-order-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!state.selectedImplementationId) return;
+  const form = event.currentTarget;
+  const status = document.getElementById("change-order-status");
+  const taskIds = [...document.getElementById("change-order-task-ids").selectedOptions]
+    .map((option) => Number(option.value));
+  status.textContent = "";
+  try {
+    await api(`/api/product/implementations/${state.selectedImplementationId}/change-orders`, {
+      method: "POST",
+      body: {
+        title: document.getElementById("change-order-title").value,
+        scopeDescription: document.getElementById("change-order-description").value,
+        additionalFee: document.getElementById("change-order-fee").value,
+        timelineExtensionDays: Number(document.getElementById("change-order-days").value),
+        taskIds
+      }
+    });
+    form.reset();
+    await openImplementation(state.selectedImplementationId);
+    status.textContent = "Change order draft created.";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
+
+document.getElementById("build-change-order-draft").addEventListener("click", () => {
+  const taskIds = [...document.getElementById("change-order-task-ids").selectedOptions]
+    .map((option) => option.value);
+  const status = document.getElementById("change-order-status");
+  if (!state.selectedImplementationId || !taskIds.length) {
+    status.textContent = "Select at least one customer task before drafting.";
+    return;
+  }
+  const { title, description, taskIds: draftTaskIds } =
+    window.RelayImplementationGovernance.createScopeChangeDraft(state.currentImplementation, taskIds);
+  document.getElementById("change-order-title").value = title;
+  document.getElementById("change-order-description").value = description;
+  const selectedIds = new Set(draftTaskIds.map(String));
+  for (const option of document.getElementById("change-order-task-ids").options) {
+    option.selected = selectedIds.has(option.value);
+  }
+  document.getElementById("change-order-task-ids").dispatchEvent(new Event("change"));
+  status.textContent = "Editable scope draft built from task evidence. Review it before creating or sending.";
+});
+
+document.getElementById("change-order-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-send-change-order]");
+  if (!button || !state.selectedImplementationId) return;
+  try {
+    const result = await api(`/api/product/implementations/${state.selectedImplementationId}/change-orders/${button.dataset.sendChangeOrder}/send`, {
+      method: "POST"
+    });
+    await openImplementation(state.selectedImplementationId);
+    showToast(result.demo
+      ? "Sample change order marked as sent; no customer email was sent."
+      : "Change order sent to the primary customer contact.");
+  } catch (error) {
+    showError(error);
+  }
+});
+
 document.getElementById("customer-contact-list").addEventListener("click", async (event) => {
   const resendButton = event.target.closest("[data-resend-customer-contact]");
   if (resendButton && state.selectedImplementationId) {
@@ -4453,45 +4548,6 @@ document.getElementById("customer-contact-list").addEventListener("click", async
         body: {
           displayName: resendButton.dataset.contactName || "",
           email: resendButton.dataset.contactEmail
-        }
-      });
-
-      document.getElementById("change-order-form").addEventListener("submit", async (event) => {
-        event.preventDefault();
-        if (!state.selectedImplementationId) return;
-        const status = document.getElementById("change-order-status");
-        const taskIds = [...document.getElementById("change-order-task-ids").selectedOptions].map((option) => Number(option.value));
-        status.textContent = "";
-        try {
-          await api(`/api/product/implementations/${state.selectedImplementationId}/change-orders`, {
-            method: "POST",
-            body: {
-              title: document.getElementById("change-order-title").value,
-              scopeDescription: document.getElementById("change-order-description").value,
-              additionalFee: document.getElementById("change-order-fee").value,
-              timelineExtensionDays: Number(document.getElementById("change-order-days").value),
-              taskIds
-            }
-          });
-          event.currentTarget.reset();
-          await openImplementation(state.selectedImplementationId);
-          status.textContent = "Change order draft created.";
-        } catch (error) {
-          status.textContent = error.message;
-        }
-      });
-
-      document.getElementById("change-order-list").addEventListener("click", async (event) => {
-        const button = event.target.closest("[data-send-change-order]");
-        if (!button || !state.selectedImplementationId) return;
-        try {
-          await api(`/api/product/implementations/${state.selectedImplementationId}/change-orders/${button.dataset.sendChangeOrder}/send`, {
-            method: "POST"
-          });
-          await openImplementation(state.selectedImplementationId);
-          showToast("Change order sent to the primary customer contact.");
-        } catch (error) {
-          showError(error);
         }
       });
 

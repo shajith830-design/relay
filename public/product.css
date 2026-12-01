@@ -544,6 +544,22 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .implementation-collapsible[open] .implementation-disclosure-label::after { font-size: 11px; content: "Hide details"; }
 .implementation-collapsible-content { padding: 18px; background: var(--surface-muted); }
 .implementation-collapsible-content > .implementation-collapsible + .implementation-collapsible { margin-top: 10px; }
+.governance-readiness, .governance-impact { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 14px; background: var(--surface); }
+.governance-readiness { margin-bottom: 14px; }
+.governance-readiness .panel-heading { margin: 0; }
+.governance-readiness h4 { margin: 0 0 4px; font-size: 13px; }
+.governance-readiness p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.governance-readiness small, .governance-impact small { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.governance-check-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.governance-check { display: grid; gap: 3px; border-left: 3px solid var(--line); padding: 8px 10px; background: var(--surface-muted); }
+.governance-check.passed { border-color: #27835f; }
+.governance-check.review { border-color: #b67a15; }
+.governance-check.blocked { border-color: #b84444; }
+.governance-check strong { font-size: 11px; }
+.governance-check span { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.governance-impact { gap: 8px; }
+.governance-impact .form-status { min-height: 0; margin: 0; }
+.governance-impact .button { justify-self: start; }
 .implementation-form-layout { display: grid; gap: 13px; }
 .communication-form-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .delivery-form-grid { display: grid; min-width: 0; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }

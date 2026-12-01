@@ -7,6 +7,7 @@ const { test } = require("node:test");
 const { runInNewContext } = require("node:vm");
 const { calculateDelayEstimate, estimateEarlierTiming } = require("../public/relay-estimate.js");
 
+const governanceSource = readFileSync(path.join(__dirname, "..", "public", "implementation-governance.js"), "utf8");
 const adapterSource = readFileSync(path.join(__dirname, "..", "public", "product-demo.js"), "utf8");
 const productRoutesSource = readFileSync(path.join(__dirname, "..", "product-routes.js"), "utf8");
 
@@ -22,6 +23,7 @@ function makeDemoAdapter(storage = new Map(), { search = "?demo=workspace", host
       setItem: (key, value) => storage.set(key, String(value))
     }
   };
+  runInNewContext(governanceSource, { window });
   runInNewContext(adapterSource, { window, URLSearchParams, URL });
   return { adapter: window.relayWorkspaceDemo, storage };
 }
@@ -640,6 +642,21 @@ test("implementation details provide quick navigation to customer workflow secti
   assert.match(productCss, /\.implementation-section-nav button\[aria-current="location"\]/);
 });
 
+test("launch evidence and scope-draft controls are available in the implementation view", () => {
+  const publicDir = path.join(__dirname, "..", "public");
+  const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
+  const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
+  const routes = readFileSync(path.join(__dirname, "..", "product-routes.js"), "utf8");
+
+  assert.ok(productHtml.indexOf("implementation-governance.js") < productHtml.indexOf("product.js"));
+  assert.match(productHtml, /id="launch-evidence-checks"[^>]*aria-live="polite"/);
+  assert.match(productHtml, /id="build-change-order-draft"/);
+  assert.match(productScript, /createScopeChangeDraft\(state\.currentImplementation, taskIds\)/);
+  assert.match(productHtml, /drafting never sends a change order/);
+  assert.match(routes, /if \(readiness\.status === "blocked"\)/);
+  assert.match(routes, /implementation\.launchReadiness = assessLaunchReadiness/);
+});
+
 test("opening an implementation immediately shows its loading state", () => {
   const productScript = readFileSync(path.join(__dirname, "..", "public", "product.js"), "utf8");
   assert.match(productScript, /function openImplementationFromButton\(button\) \{[\s\S]*button\.disabled = true;[\s\S]*button\.setAttribute\("aria-busy", "true"\);[\s\S]*button\.textContent = "Opening\.\.\.";/);
@@ -912,7 +929,7 @@ test("sample implementation tracks launch readiness, stakeholders, and risks", a
       supportOwnerName: "Alex Support",
       supportOwnerEmail: "alex@example.test",
       rollbackPlan: "Restore the previous configuration.",
-      goLiveStatus: "ready"
+      goLiveStatus: "at_risk"
     }
   });
   const stakeholder = await adapter.request("/api/product/implementations/9040/launch-stakeholders", {
@@ -926,9 +943,43 @@ test("sample implementation tracks launch readiness, stakeholders, and risks", a
   });
   assert.equal(risk.risk.severity, "high");
   const implementation = (await adapter.request("/api/product/implementations/9040")).implementation;
-  assert.equal(implementation.go_live_status, "ready");
+  assert.equal(implementation.go_live_status, "at_risk");
   assert.equal(implementation.launchStakeholders.length, 1);
   assert.equal(implementation.launchRisks.length, 1);
+});
+
+test("sample launch checks block unsupported readiness and change-order sending stays explicit", async () => {
+  const { adapter } = makeDemoAdapter();
+  await assert.rejects(adapter.request("/api/product/implementations/9040/launch-readiness", {
+    method: "PATCH",
+    body: {
+      successCriteria: "Customer completes acceptance testing.",
+      acceptanceStatus: "accepted",
+      testPlan: "Run end-to-end acceptance tests.",
+      trainingStatus: "complete",
+      supportOwnerName: "Alex Support",
+      supportOwnerEmail: "alex@example.test",
+      rollbackPlan: "Restore the previous configuration.",
+      goLiveStatus: "ready"
+    }
+  }), /Launch readiness is not verified/);
+
+  const draft = await adapter.request("/api/product/implementations/9040/change-orders", {
+    method: "POST",
+    body: {
+      title: "Additional scope: 1 task",
+      scopeDescription: "Review the recorded task details.",
+      additionalFee: 0,
+      timelineExtensionDays: 0,
+      taskIds: [9041]
+    }
+  });
+  assert.equal(draft.changeOrder.status, "draft");
+  const sent = await adapter.request(`/api/product/implementations/9040/change-orders/${draft.changeOrder.id}/send`, {
+    method: "POST"
+  });
+  assert.equal(sent.demo, true);
+  assert.equal((await adapter.request("/api/product/implementations/9040")).implementation.changeOrders[0].status, "pending_client");
 });
 
 test("sample implementation tracks communication, approval, security, integration, adoption, validation, and support gaps", async () => {
