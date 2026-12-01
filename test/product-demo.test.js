@@ -25,6 +25,7 @@ function makeDemoAdapter(storage = new Map(), { search = "?demo=workspace", host
     }
   };
   runInNewContext(governanceSource, { window });
+  runInNewContext(financialOperationsSource, { window });
   runInNewContext(adapterSource, { window, URLSearchParams, URL });
   return { adapter: window.relayWorkspaceDemo, storage };
 }
