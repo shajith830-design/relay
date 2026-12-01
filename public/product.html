@@ -209,7 +209,7 @@
           <section class="panel guide-step" aria-labelledby="guide-launch-title">
             <p class="guide-step-label">Step 3</p>
             <h3 id="guide-launch-title">Start a customer's implementation</h3>
-            <p>Open <strong>Implementations</strong>, choose a saved template, and enter the customer company. Contact details and a target launch date are optional. Relay creates a customer-specific work plan from the template.</p>
+            <p>Open <strong>Implementations</strong> and enter the customer company. Relay can recommend a template from exact customer history or workspace usage and copy a previous contact; review those suggestions before starting. Contact details and a target launch date remain optional.</p>
             <p>Open the customer record to review the plan. Each task shows its status and key details; choose <strong>Edit task</strong> only when you need to make changes. Open <strong>Customer and portal access</strong> to update the launch plan or invite named contacts.</p>
             <button class="button secondary" type="button" data-go="implementations">Open Implementations</button>
           </section>
@@ -402,6 +402,7 @@
           <form id="implementation-form" class="implementation-start-form" data-role-capability="manageImplementations">
             <div class="field"><label for="implementation-customer">Customer company</label><input id="implementation-customer" maxlength="120" placeholder="Customer name" required></div>
             <div class="field"><label for="implementation-template">Template</label><select id="implementation-template" required><option value="">Choose a template</option></select></div>
+            <p id="implementation-start-guidance" class="form-status" role="status" aria-live="polite">Enter a customer name to match past onboarding and get a template recommendation. You choose whether to start.</p>
             <details class="implementation-start-optional">
               <summary>Add contact details or a target date <span class="optional">Optional</span></summary>
               <div class="implementation-start-optional-grid">
@@ -841,7 +842,7 @@
           <div id="integration-list" class="list-stack"></div>
           <section id="hubspot-handoff-panel" class="integration-handoff" hidden aria-labelledby="hubspot-handoff-title">
             <h3 id="hubspot-handoff-title">Start onboarding from HubSpot Closed Won</h3>
-            <p>Select the exact sales pipeline, its Closed Won stage, and a Relay template. Relay checks for matching deals every five minutes and creates one implementation per deal. If a matching deal has a customer contact and Resend is configured, Relay emails that contact a personal portal invitation.</p>
+            <p>Select the exact sales pipeline, its Closed Won stage, and a Relay template. Relay checks for matching deals every five minutes and creates one implementation per deal. Customer portal invitations are staged for workspace-admin review before any email is sent.</p>
             <form id="hubspot-handoff-form" class="inline-form vertical">
               <div class="field"><label for="hubspot-pipeline">HubSpot pipeline</label><select id="hubspot-pipeline" required></select></div>
               <div class="field"><label for="hubspot-stage">Closed Won stage</label><select id="hubspot-stage" required></select></div>
@@ -852,7 +853,7 @@
           </section>
           <section id="salesforce-sku-panel" class="integration-handoff" data-plan-feature="enterpriseIntegrations" data-role-capability="administerWorkspace" hidden aria-labelledby="salesforce-sku-title">
             <h3 id="salesforce-sku-title">Start onboarding from Salesforce Closed Won opportunities</h3>
-            <p>Relay checks newly won opportunities every five minutes and combines the Relay templates mapped to each product SKU. Existing opportunities are not bulk-imported. Unmapped SKUs stay visible as sync errors until you add a mapping.</p>
+            <p>Relay checks newly won opportunities every five minutes and combines the Relay templates mapped to each product SKU. Name-based matches are suggestions only; save mappings you have reviewed. Existing opportunities are not bulk-imported, and imported customer invitations wait for workspace-admin approval.</p>
             <p id="salesforce-sync-status" class="muted" role="status" aria-live="polite"></p>
             <div id="salesforce-import-errors" class="list-stack"></div>
             <form id="salesforce-sku-form" class="inline-form vertical">

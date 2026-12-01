@@ -50,6 +50,11 @@ let hubspotConfigurationLoaded = false;
 let hubspotConfigurationLoading = false;
 let salesforceCatalogCache = null;
 let salesforceCatalogLoading = false;
+let implementationSuggestionTimer = null;
+let implementationSuggestionRequestId = 0;
+let implementationTemplateManuallySelected = false;
+let suggestedCustomerContactName = "";
+let suggestedCustomerContactEmail = "";
 const dirtyScopeBaselines = new WeakMap();
 const pendingFormButtons = new WeakMap();
 let activeSubmissionForm = null;
@@ -1265,6 +1270,26 @@ async function loadHubspotHandoffOptions() {
           : "");
 }
 
+function suggestSalesforceTemplate(product, templates) {
+  const ignoredTerms = new Set(["a", "and", "for", "implementation", "onboarding", "product", "service", "setup", "the", "template"]);
+  const terms = (value) => new Set(
+    String(value || "").toLowerCase().match(/[a-z0-9]+/g)?.filter((term) => !ignoredTerms.has(term)) || []
+  );
+  const productTerms = terms(product.name);
+  if (!productTerms.size) return null;
+  const ranked = templates.map((template) => {
+    const templateTerms = terms(template.name);
+    const matchedTerms = [...productTerms].filter((term) => templateTerms.has(term));
+    return {
+      template,
+      matchedTerms,
+      score: matchedTerms.length / new Set([...productTerms, ...templateTerms]).size
+    };
+  }).sort((left, right) => right.score - left.score);
+  if (!ranked[0] || ranked[0].score < 0.5 || ranked[0].score === ranked[1]?.score) return null;
+  return { template: ranked[0].template, matchedTerms: ranked[0].matchedTerms };
+}
+
 async function loadSalesforceCatalog() {
   salesforceCatalogLoading = true;
   document.getElementById("salesforce-sku-status").textContent = "Loading Salesforce products and Relay templates...";
@@ -1283,22 +1308,34 @@ async function loadSalesforceCatalog() {
         products.push({ sku: mapping.sku, name: `${mapping.sku} (not in active catalog)` });
       }
     }
+    const suggestions = new Map(products.map((product) => [
+      product.sku,
+      mapped.has(product.sku) ? null : suggestSalesforceTemplate(product, result.templates || [])
+    ]));
+    const suggestedCount = [...suggestions.values()].filter(Boolean).length;
     const mappingList = document.getElementById("salesforce-sku-mapping-list");
     mappingList.innerHTML = products.length
       ? products.map((product) => {
-        const selectedTemplateId = mapped.get(product.sku)?.template_id;
+        const suggestion = suggestions.get(product.sku);
+        const selectedTemplateId = mapped.get(product.sku)?.template_id || suggestion?.template.id;
+        const suggestionNote = suggestion
+          ? `<small>Suggested from shared product/template terms: ${escapeHtml(suggestion.matchedTerms.join(", "))}. Confirm before saving.</small>`
+          : "";
         return `<label class="field">${escapeHtml(product.name)} · SKU ${escapeHtml(product.sku)}
+          ${suggestionNote}
           <select data-salesforce-sku="${escapeHtml(product.sku)}">
             <option value="">Do not map</option>
             ${(result.templates || []).map((template) =>
-              `<option value="${template.id}" ${Number(template.id) === Number(selectedTemplateId) ? "selected" : ""}>${escapeHtml(template.name)}</option>`
+              `<option value="${template.id}" ${Number(template.id) === Number(selectedTemplateId) ? "selected" : ""}>${escapeHtml(template.name)}${Number(template.id) === Number(suggestion?.template.id) ? " (suggested)" : ""}</option>`
             ).join("")}
           </select>
         </label>`;
       }).join("")
       : '<p class="empty-state">No active Salesforce product SKUs were found.</p>';
     document.getElementById("salesforce-sku-status").textContent = result.templates?.length
-      ? "Choose a Relay template for each SKU that should start an implementation."
+      ? suggestedCount
+        ? `${suggestedCount} unconfigured SKU${suggestedCount === 1 ? "" : "s"} have a name-based suggestion. Review and save only the mappings that fit.`
+        : "Choose a Relay template for each SKU that should start an implementation."
       : "Create a Relay template with tasks before saving SKU mappings.";
     return result;
   } finally {
@@ -1741,14 +1778,19 @@ function renderExternalActionApprovals() {
       const retryWarning = action.status === "failed" || staleProcessing
         ? "<p class=\"status\">The previous attempt may have reached the destination. Check before approving a retry.</p>"
         : "";
+      const actionLabel = payload.purpose === "customer_portal_invitation"
+        ? "Customer portal invitation"
+        : action.action_type;
       const stateDescription = action.status === "approved"
         ? "<small>Approved and waiting for Relay to send.</small>"
         : action.status === "processing" && !staleProcessing
           ? "<small>Relay is processing this approved action.</small>"
+          : action.status === "rejected" && payload.purpose === "customer_portal_invitation"
+            ? "<small>Not sent. Create a fresh invitation if this customer still needs portal access.</small>"
           : "";
       return `<article class="list-row">
         <div>
-          <strong>${escapeHtml(action.action_type)} · ${escapeHtml(action.status)}</strong>
+          <strong>${escapeHtml(actionLabel)} · ${escapeHtml(action.status)}</strong>
           <small>${escapeHtml(action.customer_name || "Workspace event")} · ${escapeHtml(action.event_type)} · ${escapeHtml(action.created_at)}</small>
           ${stateDescription}
           ${action.last_error ? `<small>${escapeHtml(action.last_error)}</small>` : ""}
@@ -1904,8 +1946,12 @@ function renderTemplates() {
   const container = document.getElementById("template-list");
   const select = document.getElementById("implementation-template");
   const requirementTemplate = document.getElementById("requirement-template");
+  const selectedTemplateId = select.value;
   select.innerHTML = '<option value="">Choose a template</option>' + state.data.templates
     .map((template) => `<option value="${template.id}">${escapeHtml(template.name)}</option>`).join("");
+  if (state.data.templates.some((template) => String(template.id) === selectedTemplateId)) {
+    select.value = selectedTemplateId;
+  }
   requirementTemplate.innerHTML = '<option value="">Every implementation</option>' + state.data.templates
     .map((template) => `<option value="${template.id}">${escapeHtml(template.name)}</option>`).join("");
   if (!state.data.templates.length) {
@@ -1967,6 +2013,78 @@ function renderTemplates() {
       </details>
     </article>`;
   }).join("");
+}
+
+function clearSuggestedCustomerContact() {
+  const nameInput = document.getElementById("implementation-contact-name");
+  const emailInput = document.getElementById("implementation-contact-email");
+  if (suggestedCustomerContactName && nameInput.value === suggestedCustomerContactName) nameInput.value = "";
+  if (suggestedCustomerContactEmail && emailInput.value === suggestedCustomerContactEmail) emailInput.value = "";
+  suggestedCustomerContactName = "";
+  suggestedCustomerContactEmail = "";
+}
+
+function scheduleImplementationStartSuggestion() {
+  clearTimeout(implementationSuggestionTimer);
+  clearSuggestedCustomerContact();
+  const requestId = ++implementationSuggestionRequestId;
+  const customerName = document.getElementById("implementation-customer").value.trim();
+  const guidance = document.getElementById("implementation-start-guidance");
+  guidance.classList.remove("status", "error");
+  if (customerName.length < 2) {
+    guidance.textContent = implementationTemplateManuallySelected
+      ? "Your selected template stays in place. Enter a customer name to check for relevant onboarding history."
+      : "Enter a customer name to match past onboarding and get a template recommendation. You choose whether to start.";
+    return;
+  }
+  guidance.textContent = "Checking this workspace's onboarding history...";
+  implementationSuggestionTimer = setTimeout(async () => {
+    try {
+      const result = await api(`/api/product/implementation-start-suggestion?customerName=${encodeURIComponent(customerName)}`);
+      if (requestId !== implementationSuggestionRequestId
+        || document.getElementById("implementation-customer").value.trim() !== customerName) return;
+      const recommendation = result.recommendation;
+      const previous = result.previousCustomer;
+      const template = state.data.templates.find((item) =>
+        recommendation && String(item.id) === String(recommendation.templateId)
+      );
+      if (template && !implementationTemplateManuallySelected) {
+        document.getElementById("implementation-template").value = String(template.id);
+      }
+      const selectedTemplateName = template?.name || recommendation?.templateName || "";
+      const parts = [];
+      if (previous) {
+        parts.push(`Matched an exact company name from a previous onboarding. ${selectedTemplateName || "Its template"} is recommended.`);
+        if (previous.customerOwnerName && !document.getElementById("implementation-contact-name").value) {
+          suggestedCustomerContactName = previous.customerOwnerName;
+          document.getElementById("implementation-contact-name").value = suggestedCustomerContactName;
+        }
+        if (previous.customerOwnerEmail && !document.getElementById("implementation-contact-email").value) {
+          suggestedCustomerContactEmail = previous.customerOwnerEmail;
+          document.getElementById("implementation-contact-email").value = suggestedCustomerContactEmail;
+        }
+        if (suggestedCustomerContactName || suggestedCustomerContactEmail) {
+          document.querySelector(".implementation-start-optional").open = true;
+          parts.push("Previous contact details were copied; review them before starting.");
+        }
+        if (!previous.archived) {
+          parts.push("An active implementation already exists; continue only for a separate rollout.");
+        }
+      } else if (recommendation?.source === "workspace_usage") {
+        const count = recommendation.usageCount;
+        parts.push(`${selectedTemplateName} is the most-used template (${count} previous implementation${count === 1 ? "" : "s"}).`);
+      } else {
+        parts.push("No matching customer history or prior template usage was found. Choose the template that best fits this rollout.");
+      }
+      if (implementationTemplateManuallySelected) parts.push("Your selected template was kept.");
+      parts.push("Relay will not start anything until you submit this form.");
+      guidance.textContent = parts.join(" ");
+    } catch (error) {
+      if (requestId !== implementationSuggestionRequestId) return;
+      guidance.classList.add("status", "error");
+      guidance.textContent = `Could not load setup recommendations: ${error.message} You can still choose a template manually.`;
+    }
+  }, 250);
 }
 
 function renderImplementations() {
@@ -3613,6 +3731,11 @@ document.getElementById("template-list").addEventListener("click", async (event)
   if (startButton) {
     if (!setView("implementations")) return;
     document.getElementById("implementation-template").value = startButton.dataset.startTemplate;
+    implementationTemplateManuallySelected = true;
+    const guidance = document.getElementById("implementation-start-guidance");
+    guidance.classList.remove("status", "error");
+    guidance.textContent =
+      "Template selected from the template library. Enter a customer name to check for relevant onboarding history.";
     document.getElementById("implementation-customer").focus();
     return;
   }
@@ -3691,6 +3814,15 @@ document.getElementById("template-list").addEventListener("click", async (event)
   }
 });
 
+document.getElementById("implementation-customer").addEventListener("input", scheduleImplementationStartSuggestion);
+document.getElementById("implementation-template").addEventListener("change", () => {
+  implementationTemplateManuallySelected = true;
+  const guidance = document.getElementById("implementation-start-guidance");
+  guidance.classList.remove("status", "error");
+  guidance.textContent =
+    "Template selection updated. Review the customer and optional contact details before starting.";
+});
+
 document.getElementById("implementation-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
@@ -3705,6 +3837,15 @@ document.getElementById("implementation-form").addEventListener("submit", async 
       }
     });
     event.target.reset();
+    clearTimeout(implementationSuggestionTimer);
+    implementationSuggestionRequestId += 1;
+    implementationTemplateManuallySelected = false;
+    suggestedCustomerContactName = "";
+    suggestedCustomerContactEmail = "";
+    const implementationGuidance = document.getElementById("implementation-start-guidance");
+    implementationGuidance.classList.remove("status", "error");
+    implementationGuidance.textContent =
+      "Enter a customer name to match past onboarding and get a template recommendation. You choose whether to start.";
     event.target.querySelector(".implementation-start-optional").open = false;
     await loadWorkspace();
     setView("implementations");

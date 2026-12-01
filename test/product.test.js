@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { createHash, randomBytes } = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const http = require("node:http");
@@ -865,6 +866,88 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(start.response.status, 201, JSON.stringify(start.data));
   const implementationId = start.data.implementation.id;
   assert.equal(start.data.customerPortalToken, undefined);
+  await testQuery(`
+    UPDATE product_implementations
+    SET customer_owner_name = 'Taylor Customer', customer_owner_email = 'taylor@acme.example'
+    WHERE id = $1
+  `, [implementationId]);
+  const exactStartSuggestion = await request(
+    `/api/product/implementation-start-suggestion?customerName=${encodeURIComponent(" acme   example ")}`,
+    { cookie: ownerCookie }
+  );
+  assert.equal(exactStartSuggestion.response.status, 200);
+  assert.equal(exactStartSuggestion.data.recommendation.source, "customer_history");
+  assert.equal(exactStartSuggestion.data.recommendation.templateId, templateId);
+  assert.equal(exactStartSuggestion.data.previousCustomer.customerOwnerEmail, "taylor@acme.example");
+  const commonStartSuggestion = await request(
+    "/api/product/implementation-start-suggestion?customerName=New+Customer",
+    { cookie: ownerCookie }
+  );
+  assert.equal(commonStartSuggestion.response.status, 200);
+  assert.equal(commonStartSuggestion.data.recommendation.source, "workspace_usage");
+  assert.equal(commonStartSuggestion.data.recommendation.usageCount, 1);
+  await testQuery(`
+    UPDATE product_implementations
+    SET customer_owner_name = '', customer_owner_email = ''
+    WHERE id = $1
+  `, [implementationId]);
+  const approvalToken = randomBytes(32).toString("base64url");
+  const approvalTokenHash = createHash("sha256").update(approvalToken).digest("hex");
+  await testQuery(`
+    INSERT INTO product_customer_contacts
+      (implementation_id, email, display_name, token_hash, expires_at)
+    VALUES ($1, 'approval-contact@relaytest.example', 'Approval Contact', $2, $3)
+  `, [implementationId, approvalTokenHash, new Date(Date.now() + 30 * 86400000).toISOString()]);
+  const invitationReviewEvent = await testQuery(`
+    INSERT INTO product_workspace_events
+      (event_key, workspace_id, implementation_id, event_type, status, payload, processed_at)
+    VALUES ($1, $2, $3, 'customer.invitation.pending_review', 'sent', '{}'::jsonb, CURRENT_TIMESTAMP)
+    RETURNING id
+  `, [`customer-invitation-review:${approvalTokenHash}`, ownerAccount.workspace.id, implementationId]);
+  const invitationPayload = {
+    purpose: "customer_portal_invitation",
+    customerPortalTokenHash: approvalTokenHash,
+    to: ["approval-contact@relaytest.example"],
+    subject: "Review customer portal invitation",
+    text: `Open the customer portal: https://relaytest.example/customer.html?token=${approvalToken}`
+  };
+  const invitationApproval = await testQuery(`
+    INSERT INTO product_external_action_approvals
+      (workspace_id, implementation_id, event_id, action_type, payload)
+    VALUES ($1, $2, $3, 'email.send', $4::jsonb)
+    RETURNING id
+  `, [
+    ownerAccount.workspace.id,
+    implementationId,
+    invitationReviewEvent.rows[0].id,
+    JSON.stringify(invitationPayload)
+  ]);
+  const emailsBeforeInvitationApproval = emailMessages.length;
+  const invitationWorkerBeforeApproval = await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(invitationWorkerBeforeApproval.response.status, 200);
+  assert.equal(emailMessages.length, emailsBeforeInvitationApproval);
+  const approveInvitation = await request(
+    `/api/product/external-action-approvals/${invitationApproval.rows[0].id}/decision`,
+    { method: "POST", cookie: ownerCookie, body: { decision: "approve" } }
+  );
+  assert.equal(approveInvitation.response.status, 200);
+  const invitationWorkerAfterApproval = await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(invitationWorkerAfterApproval.response.status, 200);
+  const sentInvitation = emailMessages.slice(emailsBeforeInvitationApproval)
+    .find((message) => message.subject === invitationPayload.subject);
+  assert.ok(sentInvitation);
+  assert.match(sentInvitation.text, new RegExp(approvalToken));
+  const deliveredInvitationContact = await testQuery(`
+    SELECT invitation_sent_at FROM product_customer_contacts
+    WHERE implementation_id = $1 AND token_hash = $2
+  `, [implementationId, approvalTokenHash]);
+  assert.ok(deliveredInvitationContact.rows[0].invitation_sent_at);
   const initialCustomerLink = await request(`/api/product/implementations/${implementationId}/customer-link`, {
     method: "POST",
     cookie: ownerCookie

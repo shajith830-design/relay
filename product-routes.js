@@ -600,22 +600,70 @@ function installProductRoutes(app, db, isProduction) {
     }
   }
 
-  async function sendCustomerContactInvitation({ req, implementation, contactEmail, contactName, token }) {
+  function buildCustomerContactInvitationEmail({ req, implementation, contactEmail, contactName, token }) {
     const link = customerPortalUrl(req, token);
     const greeting = contactName ? `Hello ${contactName},` : "Hello,";
     const launchDate = implementation.target_launch_date
       ? `The current target launch date is ${implementation.target_launch_date}.`
       : "Your implementation team will share the launch plan in the portal.";
+    return {
+      link,
+      to: contactEmail,
+      subject: `Your ${implementation.customer_name} onboarding with Relay`,
+      text: `${greeting}\n\nYour team has invited you to the ${implementation.customer_name} onboarding portal. Use this private link to share requested information, upload files, see progress, and ask questions:\n\n${link}\n\n${launchDate}\n\nThis link is personal and expires in ${CUSTOMER_LINK_DAYS} days. If you did not expect this invitation, contact your implementation team.`
+    };
+  }
+
+  async function sendCustomerContactInvitation({ req, implementation, contactEmail, contactName, token }) {
+    const email = buildCustomerContactInvitationEmail({
+      req, implementation, contactEmail, contactName, token
+    });
     try {
       const emailResult = await sendProductEmail({
-        to: contactEmail,
-        subject: `Your ${implementation.customer_name} onboarding with Relay`,
-        text: `${greeting}\n\nYour team has invited you to the ${implementation.customer_name} onboarding portal. Use this private link to share requested information, upload files, see progress, and ask questions:\n\n${link}\n\n${launchDate}\n\nThis link is personal and expires in ${CUSTOMER_LINK_DAYS} days. If you did not expect this invitation, contact your implementation team.`
+        to: email.to,
+        subject: email.subject,
+        text: email.text
       });
-      return { ...emailResult, link: emailResult.sent ? "" : link };
+      return { ...emailResult, link: emailResult.sent ? "" : email.link };
     } catch (error) {
-      return { sent: false, error: `Invitation email could not be sent: ${error.message}`, link };
+      return { sent: false, error: `Invitation email could not be sent: ${error.message}`, link: email.link };
     }
+  }
+
+  async function queueImportedCustomerInvitation({
+    req, workspaceId, implementation, contactEmail, contactName, token
+  }) {
+    const email = buildCustomerContactInvitationEmail({
+      req, implementation, contactEmail, contactName, token
+    });
+    const payload = {
+      purpose: "customer_portal_invitation",
+      customerPortalTokenHash: hashToken(token),
+      to: [email.to],
+      subject: email.subject,
+      text: email.text
+    };
+    await database.transaction(async () => {
+      const event = await database.prepare(`
+        INSERT INTO product_workspace_events
+          (event_key, workspace_id, implementation_id, event_type, status, payload, processed_at)
+        VALUES ($1, $2, $3, 'customer.invitation.pending_review', 'sent', $4::jsonb, CURRENT_TIMESTAMP)
+        RETURNING id
+      `).get(
+        `customer.invitation.pending_review:${implementation.id}:${randomUUID()}`,
+        workspaceId,
+        implementation.id,
+        JSON.stringify({ recipientEmail: contactEmail, contactName })
+      );
+      await enqueueExternalActionApproval({
+        workspaceId,
+        implementationId: implementation.id,
+        eventId: event.id,
+        actionType: "email.send",
+        payload
+      });
+    });
+    return { queued: true };
   }
 
   async function loadHubSpotPipelines(workspaceId) {
@@ -662,6 +710,17 @@ function installProductRoutes(app, db, isProduction) {
         JOIN product_implementations i ON i.id = h.implementation_id
         WHERE h.workspace_id = $1 AND h.invitation_sent_at IS NULL
           AND BTRIM(i.customer_owner_email) != ''
+          AND NOT EXISTS (
+            SELECT 1 FROM product_external_action_approvals approval
+            JOIN product_customer_contacts contact
+              ON contact.implementation_id = approval.implementation_id
+              AND lower(contact.email) = lower(i.customer_owner_email)
+            WHERE approval.implementation_id = i.id
+              AND approval.action_type = 'email.send'
+              AND approval.payload->>'purpose' = 'customer_portal_invitation'
+              AND approval.payload->>'customerPortalTokenHash' = contact.token_hash
+              AND approval.status IN ('pending', 'approved', 'processing', 'failed', 'rejected', 'sent')
+          )
       `).all(workspaceId);
       for (const imported of unsentInvitations) {
         const contact = await database.prepare(`
@@ -686,25 +745,14 @@ function installProductRoutes(app, db, isProduction) {
             expires_at = excluded.expires_at, invitation_sent_at = NULL,
             revoked_at = NULL, last_activity_at = CURRENT_TIMESTAMP
         `).run(imported.id, imported.customer_owner_email, imported.customer_owner_name, hashToken(token), expiresAt);
-        const invitation = await sendCustomerContactInvitation({
+        await queueImportedCustomerInvitation({
           req,
+          workspaceId,
           implementation: imported,
           contactEmail: imported.customer_owner_email,
           contactName: imported.customer_owner_name,
           token
         });
-        if (invitation.sent) {
-          await database.prepare(`
-            UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP
-            WHERE implementation_id = $1 AND email = $2
-          `).run(imported.id, imported.customer_owner_email);
-          await database.prepare(`
-            UPDATE product_hubspot_imports SET invitation_sent_at = CURRENT_TIMESTAMP
-            WHERE workspace_id = $1 AND deal_id = $2
-          `).run(workspaceId, imported.deal_id);
-        } else {
-          throw new Error(invitation.error || "A customer invitation could not be sent.");
-        }
       }
     }
     let after;
@@ -805,21 +853,9 @@ function installProductRoutes(app, db, isProduction) {
             expires_at = excluded.expires_at, invitation_sent_at = NULL,
             revoked_at = NULL, last_activity_at = CURRENT_TIMESTAMP
         `).run(implementation.id, contactEmail, contactName, hashToken(token), expiresAt);
-        const invitation = await sendCustomerContactInvitation({
-          req, implementation, contactEmail, contactName, token
+        await queueImportedCustomerInvitation({
+          req, workspaceId, implementation, contactEmail, contactName, token
         });
-        if (invitation.sent) {
-          await database.prepare(`
-            UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP
-            WHERE implementation_id = $1 AND email = $2
-          `).run(implementation.id, contactEmail);
-          await database.prepare(`
-            UPDATE product_hubspot_imports SET invitation_sent_at = CURRENT_TIMESTAMP
-            WHERE workspace_id = $1 AND deal_id = $2
-          `).run(workspaceId, String(deal.id));
-        } else {
-          throw new Error(invitation.error || "A customer invitation could not be sent.");
-        }
       }
       after = result.paging?.next?.after;
     } while (after);
@@ -885,6 +921,14 @@ function installProductRoutes(app, db, isProduction) {
         WHERE h.workspace_id = $1 AND h.status = 'imported'
           AND c.invitation_sent_at IS NULL AND c.revoked_at IS NULL
           AND BTRIM(i.customer_owner_email) != ''
+          AND NOT EXISTS (
+            SELECT 1 FROM product_external_action_approvals approval
+            WHERE approval.implementation_id = i.id
+              AND approval.action_type = 'email.send'
+              AND approval.payload->>'purpose' = 'customer_portal_invitation'
+              AND approval.payload->>'customerPortalTokenHash' = c.token_hash
+              AND approval.status IN ('pending', 'approved', 'processing', 'failed', 'rejected', 'sent')
+          )
       `).all(workspaceId);
       for (const imported of unsentInvitations) {
         const token = randomBytes(32).toString("base64url");
@@ -894,21 +938,14 @@ function installProductRoutes(app, db, isProduction) {
             revoked_at = NULL, invitation_sent_at = NULL, last_activity_at = CURRENT_TIMESTAMP
           WHERE implementation_id = $3 AND email = $4
         `).run(hashToken(token), expiresAt, imported.id, imported.customer_owner_email);
-        const invitation = await sendCustomerContactInvitation({
+        await queueImportedCustomerInvitation({
           req,
+          workspaceId,
           implementation: imported,
           contactEmail: imported.customer_owner_email,
           contactName: imported.customer_owner_name,
           token
         });
-        if (invitation.sent) {
-          await database.prepare(`
-            UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP
-            WHERE implementation_id = $1 AND email = $2
-          `).run(imported.id, imported.customer_owner_email);
-        } else {
-          failed += 1;
-        }
       }
     }
     do {
@@ -967,21 +1004,14 @@ function installProductRoutes(app, db, isProduction) {
               expires_at = excluded.expires_at, invitation_sent_at = NULL,
               revoked_at = NULL, last_activity_at = CURRENT_TIMESTAMP
           `).run(creation.implementation.id, contactEmail, contactName, hashToken(token), expiresAt);
-          const invitation = await sendCustomerContactInvitation({
+          await queueImportedCustomerInvitation({
             req,
+            workspaceId,
             implementation: creation.implementation,
             contactEmail,
             contactName,
             token
           });
-          if (!invitation.sent) {
-            failed += 1;
-            continue;
-          }
-          await database.prepare(`
-            UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP
-            WHERE implementation_id = $1 AND email = $2
-          `).run(creation.implementation.id, contactEmail);
         } catch (error) {
           failed += 1;
           await database.prepare(`
@@ -2061,7 +2091,7 @@ function installProductRoutes(app, db, isProduction) {
       ORDER BY i.created_at DESC, i.id DESC
     `).all(workspaceId));
     const archivedImplementations = await database.prepare(`
-      SELECT i.id, i.customer_name, i.archived_at, t.name AS template_name
+      SELECT i.id, i.template_id, i.customer_name, i.archived_at, t.name AS template_name
       FROM product_implementations i
       JOIN product_templates t ON t.id = i.template_id
       WHERE i.workspace_id = $1 AND i.archived_at IS NOT NULL
@@ -2221,6 +2251,59 @@ function installProductRoutes(app, db, isProduction) {
         templates: isContributor ? 0 : templates.length,
         activeImplementations: activeImplementationCount
       }
+    });
+  });
+
+  app.get("/api/product/implementation-start-suggestion", requireSession, async (req, res) => {
+    if (!req.product.capabilities.manageImplementations) {
+      return sendError(res, 403, "Only an implementation manager or workspace admin can use setup recommendations.");
+    }
+    const customerName = requiredText(req.query.customerName, 120);
+    if (!customerName) return sendError(res, 400, "Enter a customer company name to get a setup recommendation.");
+    const normalizedName = customerName.replace(/\s+/g, " ").trim();
+    const previous = await database.prepare(`
+      SELECT i.id, i.template_id, t.name AS template_name, i.created_at, i.archived_at,
+        i.customer_owner_name, i.customer_owner_email
+      FROM product_implementations i
+      JOIN product_templates t ON t.id = i.template_id
+      WHERE i.workspace_id = $1
+        AND lower(regexp_replace(btrim(i.customer_name), '\\s+', ' ', 'g')) = lower($2)
+      ORDER BY (i.archived_at IS NULL) DESC, i.created_at DESC, i.id DESC
+      LIMIT 1
+    `).get(req.product.workspaceId, normalizedName);
+    const popular = previous ? null : await database.prepare(`
+      SELECT i.template_id, t.name AS template_name, COUNT(*) AS usage_count
+      FROM product_implementations i
+      JOIN product_templates t ON t.id = i.template_id
+      WHERE i.workspace_id = $1
+      GROUP BY i.template_id, t.name
+      ORDER BY COUNT(*) DESC, MAX(i.created_at) DESC, i.template_id
+      LIMIT 1
+    `).get(req.product.workspaceId);
+    const recommendation = previous
+      ? {
+        templateId: previous.template_id,
+        templateName: previous.template_name,
+        source: "customer_history"
+      }
+      : popular
+        ? {
+          templateId: popular.template_id,
+          templateName: popular.template_name,
+          usageCount: Number(popular.usage_count),
+          source: "workspace_usage"
+        }
+        : null;
+    return res.json({
+      recommendation,
+      previousCustomer: previous ? {
+        implementationId: previous.id,
+        templateId: previous.template_id,
+        templateName: previous.template_name,
+        customerOwnerName: previous.customer_owner_name || "",
+        customerOwnerEmail: previous.customer_owner_email || "",
+        archived: Boolean(previous.archived_at)
+      } : null
     });
   });
 
@@ -3453,6 +3536,27 @@ function installProductRoutes(app, db, isProduction) {
               || typeof action.payload.subject !== "string" || typeof action.payload.text !== "string") {
               throw new Error("The approved email action is invalid.");
             }
+            if (action.payload.purpose === "customer_portal_invitation") {
+              const activeInvitation = action.implementation_id
+                && action.payload.to.length === 1
+                && typeof action.payload.customerPortalTokenHash === "string"
+                ? await database.prepare(`
+                  SELECT contact.id FROM product_customer_contacts contact
+                  JOIN product_implementations implementation
+                    ON implementation.id = contact.implementation_id
+                  WHERE contact.implementation_id = $1 AND lower(contact.email) = lower($2)
+                    AND contact.token_hash = $3 AND contact.revoked_at IS NULL
+                    AND contact.expires_at > CURRENT_TIMESTAMP AND implementation.archived_at IS NULL
+                `).get(
+                  action.implementation_id,
+                  action.payload.to[0],
+                  action.payload.customerPortalTokenHash
+                )
+                : null;
+              if (!activeInvitation) {
+                throw new Error("The customer portal invitation is no longer active; create a fresh invitation before approving it.");
+              }
+            }
             const apiKey = process.env.RESEND_API_KEY?.trim();
             const from = process.env.AUTH_EMAIL_FROM?.trim();
             if (!apiKey || !from) throw new Error("Email notifications are enabled but Resend is not configured.");
@@ -3471,6 +3575,24 @@ function installProductRoutes(app, db, isProduction) {
               signal: AbortSignal.timeout(10000)
             });
             if (!response.ok) throw new Error(`Email provider returned HTTP ${response.status}.`);
+            if (action.payload.purpose === "customer_portal_invitation") {
+              const updatedContact = await database.prepare(`
+                UPDATE product_customer_contacts SET invitation_sent_at = CURRENT_TIMESTAMP
+                WHERE implementation_id = $1 AND lower(email) = lower($2)
+                  AND token_hash = $3 AND revoked_at IS NULL
+              `).run(
+                action.implementation_id,
+                action.payload.to[0],
+                action.payload.customerPortalTokenHash
+              );
+              if (!updatedContact.changes) {
+                throw new Error("The invitation was sent, but its contact record changed before Relay could mark it delivered.");
+              }
+              await database.prepare(`
+                UPDATE product_hubspot_imports SET invitation_sent_at = CURRENT_TIMESTAMP
+                WHERE workspace_id = $1 AND implementation_id = $2
+              `).run(action.workspace_id, action.implementation_id);
+            }
           } else if (action.action_type === "slack.send") {
             if (typeof action.payload.message !== "string" || action.payload.message.length === 0) {
               throw new Error("The approved Slack action is invalid.");
@@ -3817,7 +3939,10 @@ function installProductRoutes(app, db, isProduction) {
       JOIN product_workspace_events event ON event.id = approval.event_id
       LEFT JOIN product_implementations implementation ON implementation.id = approval.implementation_id
       WHERE approval.workspace_id = $1
-        AND approval.status IN ('pending', 'approved', 'failed', 'processing')
+        AND (
+          approval.status IN ('pending', 'approved', 'failed', 'processing')
+          OR (approval.status = 'rejected' AND approval.payload->>'purpose' = 'customer_portal_invitation')
+        )
       ORDER BY CASE approval.status
         WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END,
         approval.created_at, approval.id

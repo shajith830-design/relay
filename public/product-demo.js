@@ -641,6 +641,48 @@
       return Promise.resolve({ dismissed: data.onboardingDismissed });
     }
     if (path === "/api/product/workspace") return Promise.resolve(workspaceData());
+    if (path === "/api/product/implementation-start-suggestion" && method === "GET") {
+      const customerName = new URL(url, window.location.origin).searchParams.get("customerName")?.trim().replace(/\s+/g, " ") || "";
+      const normalizedName = customerName.toLocaleLowerCase();
+      const previous = data.implementations
+        .filter((implementation) =>
+          implementation.customer_name.trim().replace(/\s+/g, " ").toLocaleLowerCase() === normalizedName
+        )
+        .sort((left, right) => Number(Boolean(left.archived_at)) - Number(Boolean(right.archived_at))
+          || Date.parse(right.created_at) - Date.parse(left.created_at))[0];
+      const templateUsage = new Map();
+      for (const implementation of data.implementations) {
+        const key = Number(implementation.template_id);
+        templateUsage.set(key, (templateUsage.get(key) || 0) + 1);
+      }
+      const popularTemplateId = [...templateUsage.entries()]
+        .sort((left, right) => right[1] - left[1])[0]?.[0];
+      const popularTemplate = data.templates.find((template) => Number(template.id) === popularTemplateId);
+      const previousTemplate = previous
+        ? data.templates.find((template) => Number(template.id) === Number(previous.template_id))
+        : null;
+      const recommendation = previous && previousTemplate
+        ? { templateId: previousTemplate.id, templateName: previousTemplate.name, source: "customer_history" }
+        : popularTemplate
+          ? {
+            templateId: popularTemplate.id,
+            templateName: popularTemplate.name,
+            usageCount: templateUsage.get(Number(popularTemplate.id)),
+            source: "workspace_usage"
+          }
+          : null;
+      return Promise.resolve({
+        recommendation,
+        previousCustomer: previous ? {
+          implementationId: previous.id,
+          templateId: previous.template_id,
+          templateName: previous.template_name,
+          customerOwnerName: previous.customer_owner_name || "",
+          customerOwnerEmail: previous.customer_owner_email || "",
+          archived: Boolean(previous.archived_at)
+        } : null
+      });
+    }
     if (path === "/api/product/analytics/portfolio-margins" && method === "GET") {
       return Promise.resolve(clone(demoPortfolioMargins()));
     }
