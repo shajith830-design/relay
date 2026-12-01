@@ -2155,6 +2155,8 @@ function installProductRoutes(app, db, isProduction) {
         requirements: [],
         members: [],
         invites: [],
+        workQueueTasks: [],
+        workQueueTaskTotal: 0,
         teamWorkload: [],
         notificationSettings: { email_enabled: false, reminder_days_before: 2 },
         integrations: [],
@@ -2194,6 +2196,49 @@ function installProductRoutes(app, db, isProduction) {
       GROUP BY u.id, u.email
       ORDER BY open_tasks DESC, lower(u.email)
     `).all(workspaceId));
+    const workQueueTasks = await database.prepare(`
+      SELECT s.id AS task_id, s.implementation_id, s.title, s.status,
+        NULLIF(s.due_at, '') AS due_at,
+        CASE WHEN $2::boolean THEN s.is_blocked ELSE FALSE END AS is_blocked,
+        CASE WHEN $2::boolean THEN s.blocker_reason ELSE '' END AS blocker_reason,
+        CASE WHEN $2::boolean THEN s.blocker_next_action ELSE '' END AS blocker_next_action,
+        s.responsible_party, s.assignee_user_id, u.email AS assignee_email,
+        i.customer_name, NULLIF(i.target_launch_date, '') AS target_launch_date,
+        CASE WHEN $3::boolean THEN COALESCE((
+          SELECT string_agg(parent.title, ', ' ORDER BY parent.position, parent.id)
+          FROM product_implementation_step_dependencies d
+          JOIN product_implementation_steps parent ON parent.id = d.depends_on_step_id
+          WHERE d.implementation_step_id = s.id AND parent.status != 'done'
+        ), '') ELSE '' END AS waiting_on
+      FROM product_implementation_steps s
+      JOIN product_implementations i ON i.id = s.implementation_id
+      LEFT JOIN product_users u ON u.id = s.assignee_user_id
+      WHERE i.workspace_id = $1 AND i.archived_at IS NULL AND s.status != 'done'
+      ORDER BY CASE
+        WHEN $3::boolean AND EXISTS (
+          SELECT 1 FROM product_implementation_step_dependencies d
+          JOIN product_implementation_steps parent ON parent.id = d.depends_on_step_id
+          WHERE d.implementation_step_id = s.id AND parent.status != 'done'
+        ) THEN 6
+        WHEN $2::boolean AND s.is_blocked THEN 0
+        WHEN s.due_at != '' AND s.due_at < CURRENT_DATE::text THEN 1
+        WHEN i.target_launch_date != '' AND i.target_launch_date < CURRENT_DATE::text THEN 2
+        WHEN s.due_at != '' AND s.due_at <= (CURRENT_DATE + 3)::text THEN 3
+        WHEN i.target_launch_date != '' AND i.target_launch_date <= (CURRENT_DATE + 7)::text THEN 4
+        WHEN s.assignee_user_id IS NULL AND s.responsible_party != 'client' THEN 5
+        ELSE 6
+      END,
+      NULLIF(s.due_at, '') ASC NULLS LAST,
+      NULLIF(i.target_launch_date, '') ASC NULLS LAST,
+      i.id, s.position, s.id
+      LIMIT 250
+    `).all(workspaceId, Boolean(features.blockers), Boolean(features.dependencies));
+    const workQueueTaskTotal = Number((await database.prepare(`
+      SELECT COUNT(*) AS count
+      FROM product_implementation_steps s
+      JOIN product_implementations i ON i.id = s.implementation_id
+      WHERE i.workspace_id = $1 AND i.archived_at IS NULL AND s.status != 'done'
+    `).get(workspaceId)).count) || 0;
     const notificationSettings = await (database.prepare(`
       SELECT email_enabled, reminder_days_before
       FROM product_workspace_notification_settings WHERE workspace_id = $1
@@ -2228,6 +2273,8 @@ function installProductRoutes(app, db, isProduction) {
       implementations,
       archivedImplementations: canAdministerWorkspace ? archivedImplementations : [],
       requirements: isContributor ? [] : requirements,
+      workQueueTasks,
+      workQueueTaskTotal,
       members: members.map((member) => {
         const { default_internal_cost_rate, default_billable_rate, ...publicMember } = member;
         return isWorkspaceAdmin(req.product.role) && features.financialProtection

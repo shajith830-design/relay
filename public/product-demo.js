@@ -333,6 +333,26 @@
   }
 
   function workspaceData() {
+    const activeImplementations = data.implementations.filter((implementation) => !implementation.archived_at);
+    const implementationSummaries = activeImplementations.map(summarizeImplementation);
+    const workQueueTasks = activeImplementations.flatMap((implementation) => implementation.steps
+      .filter((step) => step.status !== "done")
+      .map((step) => ({
+        task_id: step.id,
+        implementation_id: implementation.id,
+        title: step.title,
+        status: step.status,
+        due_at: step.due_at || "",
+        is_blocked: Boolean(step.is_blocked),
+        blocker_reason: step.blocker_reason || "",
+        blocker_next_action: step.blocker_next_action || "",
+        waiting_on: step.waiting_on || "",
+        responsible_party: step.responsible_party || "relay",
+        assignee_user_id: step.assignee_user_id || null,
+        assignee_email: step.assignee_email || null,
+        customer_name: implementation.customer_name,
+        target_launch_date: implementation.target_launch_date || ""
+      })));
     return {
       processes: data.processes.map((process) => ({
         id: process.id,
@@ -350,7 +370,9 @@
         revision: template.revision,
         step_count: template.steps.length
       })),
-      implementations: data.implementations.filter((implementation) => !implementation.archived_at).map(summarizeImplementation),
+      implementations: implementationSummaries,
+      workQueueTasks,
+      workQueueTaskTotal: workQueueTasks.length,
       archivedImplementations: data.implementations.filter((implementation) => implementation.archived_at).map((implementation) => ({
         id: implementation.id,
         customer_name: implementation.customer_name,
@@ -483,14 +505,15 @@
       status: index < 2 ? "done" : "not_started",
       updated_at: dateOffset(open ? -9 + index : -12 + index),
       stage: step.stage,
-      assignee_user_id: index % 2 ? memberId : ownerId,
-      assignee_email: index % 2 ? "teammate@demo.invalid" : "owner@demo.invalid",
+      assignee_user_id: index === 2 ? null : index % 2 ? memberId : ownerId,
+      assignee_email: index === 2 ? null : index % 2 ? "teammate@demo.invalid" : "owner@demo.invalid",
       customer_visible: index === 1,
       due_at: dateOffset(open ? -3 : -8),
       is_blocked: open,
       blocker_reason: open ? "The required setup information has not arrived." : "",
       blocker_next_action: open ? `Follow up with ${owner} for the next update.` : "",
       waiting_on: open ? owner : "",
+      responsible_party: step.responsible_party || "relay",
       ...(index ? { dependsOn: [9080 + index] } : {})
     };
   });
@@ -1604,14 +1627,26 @@
       if (body.isBlocked && (!String(body.blockerReason || "").trim() || !String(body.blockerNextAction || "").trim())) {
         return Promise.reject(new Error("Add blocker details and a next action before saving."));
       }
-      if (body.status === "done" && step.waiting_on) return Promise.reject(new Error(`Complete prerequisite “${step.waiting_on}” before marking this task done.`));
+      const status = body.status === undefined ? step.status : body.status;
+      const owner = body.owner === undefined ? step.owner : body.owner;
+      const assigneeUserId = body.assigneeUserId === undefined
+        ? step.assignee_user_id
+        : body.assigneeUserId ? Number(body.assigneeUserId) : null;
+      const assigneeEmail = body.assigneeUserId === undefined
+        ? step.assignee_email
+        : data.members.find((member) => member.id === assigneeUserId)?.email || null;
+      const isBlocked = body.isBlocked === undefined ? Boolean(step.is_blocked) : body.isBlocked;
+      const blockerReason = body.blockerReason === undefined ? step.blocker_reason : body.blockerReason;
+      const blockerNextAction = body.blockerNextAction === undefined ? step.blocker_next_action : body.blockerNextAction;
+      if (status === "done" && step.waiting_on) return Promise.reject(new Error(`Complete prerequisite “${step.waiting_on}” before marking this task done.`));
       Object.assign(step, {
-        status: body.status, owner: body.owner, assignee_user_id: body.assigneeUserId ? Number(body.assigneeUserId) : null,
-        assignee_email: data.members.find((member) => member.id === Number(body.assigneeUserId))?.email || null,
-        customer_visible: body.customerVisible === true,
-        due_at: body.dueAt, is_blocked: body.isBlocked,
-        blocker_reason: body.isBlocked ? body.blockerReason : "",
-        blocker_next_action: body.isBlocked ? body.blockerNextAction : "",
+        status, owner, assignee_user_id: assigneeUserId,
+        assignee_email: assigneeEmail,
+        customer_visible: body.customerVisible === undefined ? step.customer_visible : body.customerVisible === true,
+        due_at: body.dueAt === undefined ? step.due_at : body.dueAt,
+        is_blocked: isBlocked,
+        blocker_reason: isBlocked ? blockerReason : "",
+        blocker_next_action: isBlocked ? blockerNextAction : "",
         updated_at: new Date().toISOString()
       });
       updateWaitingTasks(implementation);

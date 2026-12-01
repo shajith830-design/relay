@@ -1019,6 +1019,7 @@ function renderOverview() {
     || item.overdue_steps > 0 || item.quiet_customer || (features.blockers && item.blocked_steps > 0)
     || (features.dependencies && item.waiting_steps > 0)).length;
   renderWorkspaceCircuitBoard(implementations, activeCount, needsAttention);
+  renderImplementationWorkQueue();
   document.getElementById("overview-metrics").innerHTML = [
     ["Active implementations", activeCount, "Customer journeys in progress"],
     ["Templates", templates.length, "Approved workflows ready to reuse"],
@@ -1077,6 +1078,47 @@ function renderWorkspaceCircuitBoard(implementations, activeCount, needsAttentio
   document.getElementById("workspace-circuit-footnote").textContent = isWorkspaceDemo
     ? "The circuit is a visual metaphor. Values use fictional local sample records; click a node to open its sample list."
     : "The circuit is a visual metaphor. Values use loaded workspace records; click a node to open its implementation list.";
+}
+
+function renderImplementationWorkQueue() {
+  const panel = document.getElementById("work-queue-panel");
+  if (!panel) return;
+  const features = state.data.plan?.features || {};
+  const queue = window.RelayImplementationWorkQueue.buildImplementationWorkQueue({
+    tasks: state.data.workQueueTasks || [],
+    members: state.data.members || [],
+    teamWorkload: state.data.teamWorkload || [],
+    features,
+    canAssign: state.data.capabilities?.manageTasks === true,
+    totalOpenTasks: state.data.workQueueTaskTotal
+  });
+  panel.hidden = !state.data.implementations.length && queue.total === 0;
+  document.getElementById("work-queue-summary").textContent = queue.total
+    ? `${queue.highRiskCount} high risk · ${queue.waitingCount} waiting`
+    : "No open work";
+  document.getElementById("work-queue-footnote").textContent = `${queue.truncated
+    ? `Ranking the highest-priority ${queue.scannedCount} of ${queue.total} open tasks. `
+    : ""}Priority uses saved task status, due dates, prerequisites, and launch targets. Owner suggestions compare open task counts only; confirm skills and availability. Relay will not contact customers from this queue.`;
+  const list = document.getElementById("work-queue-list");
+  if (!queue.items.length) {
+    list.innerHTML = '<li class="work-queue-empty">No open tasks. New work will appear here when an implementation starts.</li>';
+    return;
+  }
+  list.innerHTML = queue.items.map((item) => `
+    <li class="work-queue-item" data-risk="${item.riskLevel}">
+      <div class="work-queue-item-main">
+        <span class="work-queue-label" data-risk="${item.riskLevel}">${escapeHtml(item.stateLabel)}</span>
+        <h3>${escapeHtml(item.title)}</h3>
+        <p><strong>${escapeHtml(item.customerName)}</strong> · ${escapeHtml(item.reason)}</p>
+        <small>Next step: ${escapeHtml(item.nextAction)}</small>
+      </div>
+      <div class="work-queue-actions">
+        <button class="button secondary" type="button" data-open-implementation="${item.implementationId}">Review task</button>
+        ${item.suggestedOwner ? `<button class="button primary" type="button" data-work-queue-assign="${item.taskId}"
+          data-implementation="${item.implementationId}" data-assignee-id="${item.suggestedOwner.id}"
+          data-assignee-email="${escapeHtml(item.suggestedOwner.email)}">Assign to ${escapeHtml(item.suggestedOwner.email)}</button>` : ""}
+      </div>
+    </li>`).join("");
 }
 
 function renderPortfolio() {
@@ -3908,6 +3950,31 @@ document.getElementById("overview-implementations").addEventListener("click", (e
   if (button) {
     if (!setView("implementations")) return;
     openImplementationFromButton(button);
+  }
+});
+document.getElementById("work-queue-list").addEventListener("click", async (event) => {
+  const assignButton = event.target.closest("[data-work-queue-assign]");
+  if (assignButton) {
+    if (state.data.capabilities?.manageTasks !== true) return;
+    const buttons = [...document.querySelectorAll("[data-work-queue-assign]")];
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      await api(`/api/product/implementations/${assignButton.dataset.implementation}/steps/${assignButton.dataset.workQueueAssign}`, {
+        method: "PATCH",
+        body: { assigneeUserId: Number(assignButton.dataset.assigneeId) }
+      });
+      await loadWorkspace();
+      showToast(`Assigned to ${assignButton.dataset.assigneeEmail}. Review the task details before changing customer-facing work.`);
+    } catch (error) {
+      buttons.forEach((button) => { button.disabled = false; });
+      showError(error);
+    }
+    return;
+  }
+  const openButton = event.target.closest("[data-open-implementation]");
+  if (openButton) {
+    if (!setView("implementations")) return;
+    openImplementationFromButton(openButton);
   }
 });
 document.getElementById("close-implementation").addEventListener("click", () => {

@@ -97,6 +97,7 @@ test("sample workspace previews portfolio health, notification settings, and int
   const implementation = workspace.implementations.find((item) => item.id === 9040);
   const acme = (await adapter.request("/api/product/implementations/9040")).implementation;
   const brightwave = workspace.implementations.find((item) => item.customer_name === "Brightwave");
+  const suggestedOwnerTask = workspace.workQueueTasks.find((item) => item.title === "Configure single sign-on");
   assert.equal(implementation.blocked_steps, 1);
   assert.equal(implementation.overdue_steps, 1);
   assert.equal(implementation.quiet_customer, true);
@@ -111,11 +112,35 @@ test("sample workspace previews portfolio health, notification settings, and int
   assert.equal(brightwave.completed_steps, 2);
   assert.equal(brightwave.total_steps, 5);
   assert.equal(brightwave.blocked_steps, 3);
+  assert.equal(suggestedOwnerTask.responsible_party, "relay");
+  assert.equal(suggestedOwnerTask.assignee_user_id, null);
+  assert.equal(suggestedOwnerTask.waiting_on, "");
   assert.equal(workspace.notificationSettings.email_enabled, false);
 
   const savedEscalation = await adapter.request("/api/product/implementations/9040/customer-escalation", {
     method: "PATCH",
     body: { escalationEmail: "  backup@acme.example ", escalationDelayDays: 7 }
+  });
+
+  test("sample task assignment preserves the task's other saved fields", async () => {
+    const { adapter } = makeDemoAdapter();
+    const before = (await adapter.request("/api/product/implementations/9080")).implementation;
+    const taskBefore = before.steps.find((step) => step.id === 9083);
+    assert.equal(taskBefore.is_blocked, true);
+    assert.notEqual(taskBefore.due_at, "");
+
+    await adapter.request("/api/product/implementations/9080/steps/9083", {
+      method: "PATCH",
+      body: { assigneeUserId: 9001 }
+    });
+    const after = (await adapter.request("/api/product/implementations/9080")).implementation;
+    const taskAfter = after.steps.find((step) => step.id === 9083);
+
+    assert.equal(taskAfter.status, taskBefore.status);
+    assert.equal(taskAfter.due_at, taskBefore.due_at);
+    assert.equal(taskAfter.is_blocked, true);
+    assert.equal(taskAfter.blocker_reason, taskBefore.blocker_reason);
+    assert.equal(taskAfter.assignee_user_id, 9001);
   });
 
   test("sample workspace previews internal financials, budget controls, and task-level time locally", async () => {

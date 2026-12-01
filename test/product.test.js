@@ -1146,6 +1146,10 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(Object.hasOwn(managerImplementation.data.implementation.timeEntries[0], "internal_cost_rate_snapshot"), false);
   const managerWorkspace = await request("/api/product/workspace", { cookie: teammateCookie });
   assert.equal(Object.hasOwn(managerWorkspace.data.members[0], "default_internal_cost_rate"), false);
+  assert.ok(Array.isArray(managerWorkspace.data.workQueueTasks));
+  assert.ok(Number.isInteger(managerWorkspace.data.workQueueTaskTotal));
+  assert.ok(managerWorkspace.data.workQueueTaskTotal >= managerWorkspace.data.workQueueTasks.length);
+  assert.ok(managerWorkspace.data.workQueueTasks.some((task) => task.task_id === budgetTaskId));
   assert.equal((await request(`/api/product/team-members/${teammateId}/rates`, {
     method: "POST",
     cookie: teammateCookie,
@@ -1174,6 +1178,8 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   const executiveWorkspace = await request("/api/product/workspace", { cookie: executiveCookie });
   assert.equal(executiveWorkspace.response.status, 200);
   assert.deepEqual(executiveWorkspace.data.implementations, []);
+  assert.deepEqual(executiveWorkspace.data.workQueueTasks, []);
+  assert.equal(executiveWorkspace.data.workQueueTaskTotal, 0);
   assert.deepEqual(executiveWorkspace.data.members, []);
   assert.deepEqual(executiveWorkspace.data.templates, []);
   assert.equal((await request(`/api/product/implementations/${implementationId}`, { cookie: executiveCookie })).response.status, 403);
