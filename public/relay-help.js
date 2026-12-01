@@ -1,9 +1,12 @@
 "use strict";
 
+const currentWorkspaceQuestionPattern =
+  /(what (?:needs|requires) attention|what should i (?:do|review) next|what(?:'s| is) blocked|what(?:'s| is) overdue|current (?:workspace )?(?:status|health)|how is (?:my )?workspace doing|workspace status|how many (?:active )?implementations?(?: are)?(?: active)? in (?:this|my|the) workspace)/;
+
 function relayWorkspaceContextReply(question, context) {
   if (!context || typeof context !== "object") return "";
   const metrics = context.metrics || {};
-  const asksCurrentWork = /(what (?:needs|requires) attention|what should i (?:do|review) next|what(?:'s| is) blocked|what(?:'s| is) overdue|current (?:workspace )?(?:status|health)|how is (?:my )?workspace doing|workspace status)/.test(question);
+  const asksCurrentWork = currentWorkspaceQuestionPattern.test(question);
   if (asksCurrentWork) {
     const items = [];
     if (Number(metrics.blockedTasks) > 0) items.push(`${metrics.blockedTasks} blocked`);
@@ -38,7 +41,7 @@ function relayWorkspaceContextReply(question, context) {
 
 function requiresWorkspaceContext(message) {
   const question = String(message || "").toLocaleLowerCase().trim();
-  return /(what (?:needs|requires) attention|what should i (?:do|review) next|what(?:'s| is) blocked|what(?:'s| is) overdue|current (?:workspace )?(?:status|health)|how is (?:my )?workspace doing|workspace status)/.test(question)
+  return currentWorkspaceQuestionPattern.test(question)
     || (/\b(sync|synchroni[sz]ation)\b/.test(question) && /(fail|error|status|healthy|stale|retry|current|last)/.test(question))
     || /(pending|waiting|awaiting).{0,30}(approval|review)|(approval|review).{0,30}(pending|waiting|awaiting)/.test(question);
 }

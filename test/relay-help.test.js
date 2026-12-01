@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { relayHelpReply } = require("../public/relay-help");
+const { relayHelpReply, requiresWorkspaceContext } = require("../public/relay-help");
 
 test("Ray responds naturally to common greetings", () => {
   assert.match(relayHelpReply("hii"), /Hi! I’m Ray/);
@@ -168,6 +168,10 @@ test("Ray uses only supplied workspace evidence for status, sync, and approval q
   assert.match(relayHelpReply("What is blocked?", context), /Configure SSO \(Example Corp\)/);
   assert.match(relayHelpReply("Are there any current sync failures?", context), /Jira: 1 failed item.*Sync now/i);
   assert.match(relayHelpReply("How many approvals are waiting?", context), /3 external actions.*Nothing is sent until an admin approves/i);
+  const implementationCountQuestion = "How many implementations are active in this workspace?";
+  assert.equal(requiresWorkspaceContext(implementationCountQuestion), true);
+  assert.match(relayHelpReply(implementationCountQuestion, context), /2 active implementations and 7 open tasks/i);
+  assert.match(relayHelpReply("How many active implementations can we run?", context), /Starter includes up to 3 members.*5 active implementations.*Growth includes up to 10 members.*20 active implementations/i);
   assert.match(relayHelpReply("What is blocked?"), /I can’t see your workspace data.*Open Overview/i);
   assert.match(relayHelpReply("Should I collect a customer password?", context), /Don’t collect passwords/i);
 });
