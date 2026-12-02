@@ -17,6 +17,8 @@ let subscriptionExpiryTimer;
 let processLoadRequestId = 0;
 let workspaceLoadRequestId = 0;
 const deletedProcessIds = new Set();
+const sampleRescueReleasedValues = new Map();
+const samplePortalUrls = new Map();
 const state = {
   authMode: "login",
   inviteToken: new URLSearchParams(window.location.search).get("invite") || "",
@@ -134,6 +136,14 @@ function formatElapsed(milliseconds) {
 function formatMoney(value) {
   return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 })
     .format(Number(value) || 0);
+}
+
+function formatSampleRupees(value) {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 0
+  }).format(Number(value) || 0);
 }
 
 function escapeHtml(value) {
@@ -554,7 +564,7 @@ async function loadAccountDeletionChoices() {
   const summary = document.getElementById("account-deletion-summary");
   const form = document.getElementById("account-deletion-form");
   if (isWorkspaceDemo) {
-    summary.textContent = "Account deletion is disabled in this local demo. No live Relay account or data will be changed.";
+    summary.textContent = "Manage account deletion from your signed-in workspace.";
     form.hidden = true;
     return;
   }
@@ -1098,9 +1108,8 @@ function renderWorkspaceCircuitBoard(implementations, activeCount, needsAttentio
     ? `${needsAttention} ${needsAttention === 1 ? "implementation" : "implementations"} flagged · check the connection`
     : "No tracked flags · signal steady";
   status.dataset.level = needsAttention ? "attention" : "clear";
-  document.getElementById("workspace-circuit-footnote").textContent = isWorkspaceDemo
-    ? "The circuit is a visual metaphor. Values use fictional local sample records; click a node to open its sample list."
-    : "The circuit is a visual metaphor. Values use loaded workspace records; click a node to open its implementation list.";
+  document.getElementById("workspace-circuit-footnote").textContent =
+    "Click a stage to open the matching implementation list.";
 }
 
 function renderImplementationWorkQueue() {
@@ -2425,7 +2434,7 @@ async function openImplementation(implementationId) {
       const tasks = implementation.steps.filter((step) => String(step.stage || "").toLowerCase() === stage.key);
       const done = tasks.length > 0 && tasks.every((step) => step.status === "done");
       const current = stage.key === currentStage;
-      const stateLabel = done ? "Done" : current ? "In progress" : tasks.length ? "Up next" : "No sample tasks";
+      const stateLabel = done ? "Done" : current ? "In progress" : tasks.length ? "Up next" : "No tasks";
       return `<li class="sample-stage ${done ? "is-complete" : current ? "is-current" : "is-upcoming"}">
         <button type="button" data-sample-stage="${stage.key}" ${tasks.length ? "" : "disabled"} ${current ? 'aria-current="step"' : ""}>
           <span class="sample-stage-node" aria-hidden="true">${done ? "✓" : index + 1}</span>
@@ -2439,22 +2448,46 @@ async function openImplementation(implementationId) {
     const waitDays = blocker?.updated_at
       ? Math.max(0, Math.floor((Date.now() - Date.parse(blocker.updated_at)) / 86400000))
       : 0;
+    sampleStory.classList.toggle("rescue-closed", !blocker);
+    document.getElementById("sample-rescue-circuit-state").textContent = blocker ? "BLOCKER OPEN" : "BLOCKER CLEARED";
     document.getElementById("sample-blocker-title").textContent = blocker
-      ? `Waiting on ${blockerOwner} · ${blocker.title}`
-      : "No open blocker in this sample";
+      ? `Stalled ${waitDays} days: ${blocker.title.toLowerCase().includes("dns") ? "IT Admin DNS Verification" : blocker.title}`
+      : "No open blocker";
     document.getElementById("sample-blocker-description").textContent = blocker
-      ? `Day ${waitDays} · ${blocker.blocker_reason || "The next item is still open."} ${blocker.blocker_next_action || ""}`.trim()
-      : "The current sample has no blocked task. No follow-up is needed.";
+      ? `Waiting on ${blockerOwner}. ${blocker.blocker_reason || "The next item is still open."} ${blocker.blocker_next_action || ""}`.trim()
+      : "No task is currently blocked. Continue with the next open task.";
     document.getElementById("sample-story-explanation").textContent = blocker
-      ? `The sample task is assigned to ${blockerOwner}. This status is fictional local data; no reminder was scheduled and no customer activity was recorded.`
-      : "This sample view is fictional local data. No reminder was scheduled and no customer activity was recorded.";
+      ? `Owner: ${blockerOwner}. Next step: ${blocker.blocker_next_action || "Confirm the handoff and update its status."}`
+      : "No task is currently blocked. Continue with the next open task.";
     const blockerAction = document.getElementById("sample-blocker-action");
     blockerAction.hidden = !blocker;
     if (blocker) blockerAction.dataset.sampleTask = String(blocker.id);
     else delete blockerAction.dataset.sampleTask;
+    const completeBlocker = document.getElementById("complete-sample-blocker");
+    completeBlocker.hidden = !blocker;
+    if (blocker) completeBlocker.dataset.rescueTask = String(blocker.id);
+    else delete completeBlocker.dataset.rescueTask;
+    const annualValueInput = document.getElementById("sample-annual-contract-value");
+    const annualValue = Number(annualValueInput.value);
+    const currentEstimate = blocker
+      ? Math.round((Math.max(0, Number.isFinite(annualValue) ? annualValue : 0) / 365) * waitDays)
+      : 0;
+    const releasedValue = sampleRescueReleasedValues.get(String(implementation.id)) || 0;
+    document.getElementById("sample-stalled-value").textContent = formatSampleRupees(currentEstimate);
+    document.getElementById("sample-released-value").textContent = formatSampleRupees(releasedValue);
+    annualValueInput.oninput = () => {
+      const currentDays = blocker?.updated_at
+        ? Math.max(0, Math.floor((Date.now() - Date.parse(blocker.updated_at)) / 86400000))
+        : 0;
+      const currentAnnualValue = Number(annualValueInput.value);
+      const estimate = blocker
+        ? Math.round((Math.max(0, Number.isFinite(currentAnnualValue) ? currentAnnualValue : 0) / 365) * currentDays)
+        : 0;
+      document.getElementById("sample-stalled-value").textContent = formatSampleRupees(estimate);
+    };
 
     const item = blocker
-      ? blocker.title.toLowerCase().replace(/^(?:add|configure|prepare|approve)\s+/i, "").replace(/\bdns\b/gi, "DNS")
+      ? blocker.title.toLowerCase().replace(/^(?:add|configure|prepare|approve|verify|confirm|collect|request)\s+/i, "").replace(/\bdns\b/gi, "DNS")
       : "the next onboarding step";
     const customer = implementation.customer_name;
     const messages = {
@@ -2463,6 +2496,13 @@ async function openImplementation(implementationId) {
       escalation: `Hi ${blockerOwner}, ${customer}’s onboarding is waiting on ${item}. If someone else owns this, please forward this note or share their name so we can agree on the next step and a realistic timeline.`
     };
     const draft = document.getElementById("sample-nudge-draft");
+    const savedPortalUrl = samplePortalUrls.get(String(implementation.id)) || "";
+    const portalButton = document.getElementById("generate-sample-customer-link");
+    const whatsappButton = document.getElementById("open-sample-whatsapp");
+    const emailButton = document.getElementById("open-sample-email");
+    portalButton.textContent = savedPortalUrl ? "Regenerate no-login portal link" : "Generate no-login portal link";
+    whatsappButton.disabled = !savedPortalUrl;
+    emailButton.disabled = !savedPortalUrl;
     const toneButtons = [...sampleStory.querySelectorAll("[data-sample-tone]")];
     for (const button of toneButtons) {
       button.onclick = () => {
@@ -2477,12 +2517,56 @@ async function openImplementation(implementationId) {
     draft.value = messages[selectedTone];
     document.getElementById("copy-sample-nudge").onclick = async () => {
       try {
-        await navigator.clipboard.writeText(draft.value);
-        document.getElementById("sample-nudge-status").textContent = "Copied. No message was sent.";
+        const message = savedPortalUrl ? `${draft.value}\n\nComplete the requested setup here: ${savedPortalUrl}` : draft.value;
+        await navigator.clipboard.writeText(message);
+        document.getElementById("sample-nudge-status").textContent = "Draft copied for review.";
       } catch {
         document.getElementById("sample-nudge-status").textContent =
           "Copy unavailable. Select the draft and copy it manually.";
       }
+    };
+    portalButton.onclick = async () => {
+      if (implementation.has_customer_link && !savedPortalUrl
+        && !window.confirm("Generating a new link replaces the current shared customer portal link. Continue?")) return;
+      portalButton.disabled = true;
+      document.getElementById("sample-nudge-status").textContent = "";
+      try {
+        const { customerPortalToken } = await api(
+          `/api/product/implementations/${implementation.id}/customer-link`,
+          { method: "POST" }
+        );
+        if (!customerPortalToken) throw new Error("Relay did not return a customer portal link.");
+        const portalUrl = new URL("/customer.html", window.location.origin);
+        portalUrl.searchParams.set("token", customerPortalToken);
+        if (isWorkspaceDemo) portalUrl.searchParams.set("demo", "workspace");
+        samplePortalUrls.set(String(implementation.id), portalUrl.href);
+        whatsappButton.disabled = false;
+        emailButton.disabled = false;
+        document.getElementById("sample-nudge-status").textContent =
+          "Private customer link ready. Choose a channel to review the message before sending.";
+        document.getElementById("sample-nudge-status").setAttribute("role", "status");
+      } catch (error) {
+        document.getElementById("sample-nudge-status").textContent = error.message;
+        document.getElementById("sample-nudge-status").setAttribute("role", "alert");
+      } finally {
+        portalButton.disabled = false;
+      }
+    };
+    whatsappButton.onclick = () => {
+      const portalUrl = samplePortalUrls.get(String(implementation.id));
+      if (!portalUrl) return;
+      const message = `${draft.value}\n\nComplete the requested setup here: ${portalUrl}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
+      document.getElementById("sample-nudge-status").textContent =
+        "WhatsApp draft opened. Review it and choose the customer before sending.";
+    };
+    emailButton.onclick = () => {
+      const portalUrl = samplePortalUrls.get(String(implementation.id));
+      if (!portalUrl) return;
+      const message = `${draft.value}\n\nComplete the requested setup here: ${portalUrl}`;
+      const subject = `${customer} onboarding · next step`;
+      window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+      document.getElementById("sample-nudge-status").textContent = "Email draft opened. Choose the customer IT recipient before sending.";
     };
   }
   const budgetBurn = implementation.budgetBurn || {};
@@ -4270,8 +4354,41 @@ document.getElementById("implementation-section-nav").addEventListener("click", 
   if (target.matches("details")) target.querySelector("summary")?.focus({ preventScroll: true });
   else target.focus({ preventScroll: true });
 });
-document.getElementById("sample-story-card").addEventListener("click", (event) => {
+document.getElementById("sample-story-card").addEventListener("click", async (event) => {
   if (!isWorkspaceDemo) return;
+  const completeButton = event.target.closest("[data-rescue-task]");
+  if (completeButton && state.currentImplementation) {
+    const implementation = state.currentImplementation;
+    const taskId = Number(completeButton.dataset.rescueTask);
+    const task = implementation.steps.find((step) => Number(step.id) === taskId);
+    if (!task) return;
+    const waitingDays = task.updated_at
+      ? Math.max(0, Math.floor((Date.now() - Date.parse(task.updated_at)) / 86400000))
+      : 0;
+    const rawAnnualValue = Number(document.getElementById("sample-annual-contract-value").value);
+    const annualValue = Math.max(0, Number.isFinite(rawAnnualValue) ? rawAnnualValue : 0);
+    const estimate = Math.round((annualValue / 365) * waitingDays);
+    const status = document.getElementById("sample-nudge-status");
+    completeButton.disabled = true;
+    status.textContent = "";
+    try {
+      await api(`/api/product/implementations/${implementation.id}/steps/${taskId}`, {
+        method: "PATCH",
+        body: { status: "done", isBlocked: false, blockerReason: "", blockerNextAction: "" }
+      });
+      sampleRescueReleasedValues.set(
+        String(implementation.id),
+        (sampleRescueReleasedValues.get(String(implementation.id)) || 0) + estimate
+      );
+      await refreshWorkspace();
+      showToast("Blocker marked complete. The timing estimate is updated.");
+    } catch (error) {
+      status.textContent = error.message;
+      status.setAttribute("role", "alert");
+      completeButton.disabled = false;
+    }
+    return;
+  }
   const stageButton = event.target.closest("[data-sample-stage]");
   const taskButton = event.target.closest("[data-sample-task]");
   const stage = stageButton?.dataset.sampleStage;
@@ -4878,10 +4995,10 @@ document.getElementById("process-test-result").addEventListener("click", async (
 
 async function initialize() {
   if (isWorkspaceDemo) {
-    state.user = { id: 9001, email: "owner@demo.invalid" };
+    state.user = { id: 9001, email: "aditi.rao@demo.invalid" };
     state.workspace = {
       id: 9000,
-      name: "Northstar Demo Workspace",
+      name: "Sampurna Commerce · Demo",
       role: "owner",
       subscriptionExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString()
     };
@@ -4889,7 +5006,7 @@ async function initialize() {
     appShell.hidden = false;
     document.getElementById("local-demo-banner").hidden = false;
     document.getElementById("help-privacy-note").textContent =
-      "Sample workspace: fictional records only. Most edits are local and reset on refresh; customer portal previews may keep a sample snapshot in this browser. No Relay account or backend is used, and no customer message is sent. Ray uses built-in answers; no external AI service is contacted.";
+      "Ray answers from built-in Relay guidance and selected task and sync status.";
     await loadPreferences();
     await loadOnboarding();
     showProduct();
@@ -4917,7 +5034,7 @@ async function initialize() {
     document.querySelector(".main-content").hidden = true;
     document.getElementById("ray-demo-stage").hidden = false;
     document.getElementById("help-privacy-note").textContent =
-      "Preview mode: Ray uses built-in Relay answers. Messages are not sent to an external AI service or saved.";
+      "Ray answers from Relay’s built-in product guidance.";
     document.getElementById("help-panel").hidden = false;
     document.getElementById("help-open").setAttribute("aria-expanded", "true");
     renderHelpMessages();

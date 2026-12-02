@@ -26,21 +26,20 @@
 
   function updateEstimate() {
     if (!estimateForm.checkValidity()) {
-      document.getElementById("estimate-assumption").textContent = "Enter values within the shown ranges to refresh this estimate.";
+      document.getElementById("estimate-assumption").textContent = "Enter values within the displayed ranges to update the benchmark.";
       return null;
     }
     const estimate = window.RelayEstimate.calculateDelayEstimate(estimatorInputs());
     const billingAtGoLive = estimateForm.elements.namedItem("billingStart").value === "go-live";
     document.getElementById("estimate-delay-label").textContent = billingAtGoLive
-      ? "Estimated contract value billed after go-live"
-      : "Estimated contract value for pre-go-live service";
+      ? "Annual contract value linked to go-live timing"
+      : "Annual contract value for pre-go-live service";
     document.getElementById("estimate-delay-value").textContent = currency.format(estimate.annualizedContractValueTiming);
     document.getElementById("estimate-labor-hours").textContent = `${number.format(estimate.annualChaseHours)} hours`;
     document.getElementById("estimate-labor-value").textContent = currency.format(estimate.annualChaseLaborEstimate);
     document.getElementById("estimate-delay-days").textContent = number.format(estimate.delayedDays);
-    document.getElementById("estimate-assumption").textContent = billingAtGoLive
-      ? "Timing estimate only—not revenue lost. It assumes first-year contract value accrues evenly across 365 days; payment terms and churn are not included."
-      : "This estimates contract value associated with the pre-go-live service period. Refund and churn risks are not calculated.";
+    document.getElementById("estimate-assumption").textContent =
+      "Planning benchmark compares actual days with your team's target, annualizes monthly volume, and spreads annual contract value evenly across 365 days.";
     updateRelief(estimate);
     return estimate;
   }
@@ -99,11 +98,11 @@
     calmDemo.dataset.state = calm ? "calm" : "busy";
     calmRange.setAttribute("aria-valuetext", calm ? "Sample status view" : "Sample inbox view");
     document.getElementById("calm-state-label").textContent = calm ? "A clearer next step" : "Tuesday, 4:47 pm";
-    document.getElementById("calm-circuit-owner-title").textContent = calm ? "Maya assigned" : "Owner missing";
+    document.getElementById("calm-circuit-owner-title").textContent = calm ? "Aditi assigned" : "Owner missing";
     document.getElementById("calm-circuit-owner-state").textContent = calm ? "Owner assigned" : "Owner needed";
     calmStatus.textContent = calm
-      ? "Sample status · Acme Logistics is 85% ready. Waiting on one DNS record from Acme IT."
-      : "Sample inbox · DNS setup, a forwarded email, a customer follow-up, and a status request.";
+      ? "Sample status · Sampurna Commerce is 85% ready. Waiting on Vikram Shah to confirm the WhatsApp callback."
+      : "Sample inbox · GSTIN and KYC status, WhatsApp callback, sandbox UAT, and launch review.";
   };
   calmRange.addEventListener("input", updateCalm);
   updateCalm();
@@ -113,8 +112,8 @@
     const switchboardDetails = {
       deal: "The sample deal is signed. Signal received; now the implementation handoff can start.",
       request: "Setup information has been requested. The next connection is a named person to keep it moving.",
-      owner: "The access request has no named owner yet. A clear handoff can save everyone a few follow-up messages.",
-      launch: "Launch review is next in this fictional path. It depends on the earlier setup work being completed and checked."
+      owner: "The GSTIN and KYC request needs a named customer owner before setup can move ahead.",
+      launch: "Launch review follows completed setup checks and recorded customer UAT sign-off."
     };
     const detail = document.getElementById("hero-switchboard-detail");
     const toggle = document.getElementById("hero-switchboard-toggle");
@@ -126,14 +125,14 @@
           button.setAttribute("aria-pressed", String(button === step));
         });
         detail.textContent = heroSwitchboard.dataset.connection === "closed" && step.dataset.heroSignal === "owner"
-          ? "Maya owns this sample access check. The handoff has an owner; no real workspace data was changed."
+          ? "Aditi Rao owns Sampurna Commerce’s customer setup check. The next handoff is launch review."
           : switchboardDetails[step.dataset.heroSignal];
       }
       if (event.target.closest("#hero-switchboard-toggle")) {
         const connected = heroSwitchboard.dataset.connection !== "closed";
         heroSwitchboard.dataset.connection = connected ? "closed" : "open";
         const ownerStep = heroSwitchboard.querySelector('[data-hero-signal="owner"]');
-        ownerStep.querySelector("strong").textContent = connected ? "Maya assigned" : "Owner missing";
+        ownerStep.querySelector("strong").textContent = connected ? "Aditi assigned" : "Owner missing";
         ownerStep.querySelector("small").textContent = connected ? "Owner assigned" : "Owner needed";
         ownerStep.querySelector(".hero-signal-node").textContent = connected ? "03" : "!";
         ownerStep.setAttribute("aria-pressed", "true");
@@ -142,7 +141,7 @@
         });
         status.textContent = connected ? "Handoff assigned" : "Needs an owner";
         detail.textContent = connected
-          ? "Connected for this preview: Maya owns the access check, with launch review next. The tiny switch has done its entire job."
+          ? "Aditi Rao owns the setup check, with launch review next."
           : switchboardDetails.owner;
         toggle.innerHTML = connected
           ? 'Remove sample owner <span aria-hidden="true">⏻</span>'

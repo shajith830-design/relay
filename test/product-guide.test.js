@@ -27,6 +27,6 @@ test("Relay has an in-product guide with working navigation to its main workflow
   assert.match(productHtml, /data-go="settings"/);
   assert.match(productJs, /guide:\s*\["Learn Relay",\s*"How to use Relay"\]/);
   assert.match(productHtml, /does not generate invoices, collect payments/);
-  assert.match(productHtml, /fictional example data/);
+  assert.match(productHtml, /Explore the sample implementation and make changes in this browser/);
   assert.match(productHtml, /Never ask customers to submit passwords/);
 });

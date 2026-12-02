@@ -86,7 +86,7 @@
     return result;
   }
   async function uploadTaskCsv(taskId, file, mapping) {
-    if (isDemo) throw new Error("CSV validation is not available in the sample workspace.");
+    if (isDemo) throw new Error("CSV validation is available in your signed-in workspace.");
     const contentTypes = {
       csv: "text/csv",
       xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

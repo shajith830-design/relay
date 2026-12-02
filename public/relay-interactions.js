@@ -97,7 +97,7 @@
     if (fitInputs.some((input) => !input.checkValidity())) {
       fitResult.dataset.plan = "invalid";
       fitName.textContent = "Check the numbers";
-      fitReason.textContent = "Use whole numbers greater than zero for a useful estimate.";
+      fitReason.textContent = "Use whole numbers greater than zero for a plan suggestion.";
       fitLink.hidden = true;
       return;
     }

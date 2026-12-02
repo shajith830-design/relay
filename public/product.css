@@ -355,6 +355,34 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .sample-blocker-card p { margin: 6px 0 0; color: #6b5140; font-size: 12px; line-height: 1.65; }
 .sample-blocker-action { margin-top: 8px; padding: 0; color: #075985; font-size: 11px; }
 .sample-blocker-action[hidden] { display: none; }
+.sample-rescue-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(280px, .85fr); gap: 12px; margin-top: 14px; }
+.sample-rescue-panel { min-width: 0; border: 1px solid #dce7ec; border-radius: 11px; padding: 15px; background: rgb(255 255 255 / 84%); }
+.sample-rescue-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.sample-rescue-heading h4 { margin: 7px 0 0; color: #0f233e; font-size: 15px; letter-spacing: -.02em; }
+.sample-rescue-copy { margin: 8px 0 12px; color: #526174; font-size: 11px; line-height: 1.55; }
+.sample-circuit-state { flex: 0 0 auto; border: 1px solid #f1d7b2; border-radius: 99px; padding: 5px 8px; background: #fff7ed; color: #9a3412; font-size: 9px; font-weight: 850; letter-spacing: .06em; transition: background-color .25s, color .25s, border-color .25s; }
+.sample-story-card.rescue-closed .sample-circuit-state { border-color: #9dd5b1; background: #ecfdf3; color: #166534; }
+.sample-story-card.rescue-closed .sample-blocker-icon { background: #dcfce7; color: #166534; }
+.sample-rescue-link-note { margin: 8px 0 0; color: #64748b; font-size: 10px; line-height: 1.5; }
+.sample-rescue-panel > .button { min-height: 37px; font-size: 11px; }
+.sample-rescue-panel .sample-nudge { margin-top: 13px; padding-top: 12px; }
+.sample-nudge-actions { align-items: stretch; }
+.sample-nudge-actions .button { min-height: 36px; padding: 0 10px; font-size: 10px; }
+.sample-nudge-actions > span { align-self: center; }
+.sample-revenue-panel { display: flex; flex-direction: column; }
+.sample-live-indicator { width: 9px; height: 9px; flex: 0 0 auto; margin: 6px 2px 0; border-radius: 50%; background: #d97706; box-shadow: 0 0 0 4px #fff7ed; transition: background-color .25s, box-shadow .25s; }
+.sample-story-card.rescue-closed .sample-live-indicator { animation: rescue-led-on .4s ease-out; background: #16a34a; box-shadow: 0 0 0 4px #dcfce7; }
+@keyframes rescue-led-on { from { transform: scale(.55); box-shadow: 0 0 0 1px #dcfce7, 0 0 0 8px rgb(22 163 74 / 24%); } to { transform: scale(1); box-shadow: 0 0 0 4px #dcfce7; } }
+.sample-acv-field { display: flex; align-items: center; gap: 7px; color: #334155; font-size: 10px; font-weight: 750; }
+.sample-acv-field > span { margin-right: -6px; color: #64748b; }
+.sample-acv-field input { width: 100%; min-width: 0; min-height: 36px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 7px 9px; background: #fff; color: #172f3a; font: inherit; font-size: 12px; }
+.sample-revenue-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.sample-revenue-metrics > div { display: grid; align-content: start; gap: 4px; border-radius: 8px; padding: 10px; background: #f5f8f8; }
+.sample-revenue-metrics span { color: #526174; font-size: 9px; font-weight: 750; line-height: 1.35; }
+.sample-revenue-metrics strong { color: #0f233e; font-size: clamp(15px, 2vw, 21px); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.sample-revenue-metrics small { color: #64748b; font-size: 9px; line-height: 1.4; }
+.sample-estimate-footnote { margin: 9px 0 0; color: #64748b; font-size: 9px; line-height: 1.45; }
+.sample-revenue-panel > #complete-sample-blocker { align-self: flex-start; margin-top: 10px; }
 .sample-story-details { margin-top: 13px; color: #526174; font-size: 12px; }
 .sample-story-details summary { color: #075985; font-weight: 750; cursor: pointer; }
 .sample-story-details p { max-width: 720px; margin: 8px 0 0; line-height: 1.65; }
@@ -373,6 +401,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .sample-story-card { padding: 14px; }
   .sample-progress-ring { width: 58px; height: 58px; }
   .sample-progress-ring::before { inset: 6px; }
+  .sample-rescue-grid { grid-template-columns: 1fr; }
+  .sample-rescue-panel { padding: 12px; }
+  .sample-nudge-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .sample-nudge-actions #copy-sample-nudge { grid-column: 1 / -1; }
   .sample-stage-path { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 4px; }
   .sample-stage::after { display: none; }
   .sample-stage button { gap: 6px; }

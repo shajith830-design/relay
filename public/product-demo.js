@@ -17,19 +17,19 @@
   const stageGateOrder = ["kickoff", "configuration", "testing", "launch", "hypercare", "complete"];
   const approvalStageGates = stageGateOrder.slice(0, -1);
   const demoWorkflow = [
-    { title: "Confirm project goals", description: "Agree on success measures and the project owner.", owner: "Implementation lead", stage: "Kickoff", customer_visible: true, responsible_party: "client" },
-    { title: "Gather workspace access", description: "Collect the access details needed for setup.", owner: "Setup specialist", stage: "Kickoff", customer_visible: true, responsible_party: "client" },
-    { title: "Map the current workflow", description: "Document the team's current process and handoffs.", owner: "Implementation lead", stage: "Kickoff" },
-    { title: "Configure the workspace", description: "Set up the workspace using confirmed project requirements.", owner: "Setup specialist", stage: "Configuration" },
-    { title: "Confirm domain requirements", description: "Review DNS and domain configuration requirements.", owner: "Technical lead", stage: "Configuration" },
-    { title: "Prepare sample data", description: "Prepare representative data for a safe test.", owner: "Data specialist", stage: "Configuration" },
-    { title: "Validate user roles", description: "Check access levels with the project owner.", owner: "Setup specialist", stage: "Configuration" },
-    { title: "Run an integration test", description: "Validate the configured integration in the test environment.", owner: "Technical lead", stage: "Testing" },
-    { title: "Review training materials", description: "Prepare role-specific guidance for the customer team.", owner: "Customer lead", stage: "Testing" },
-    { title: "Confirm acceptance checklist", description: "Review the agreed launch checks and owners.", owner: "Implementation lead", stage: "Testing" },
-    { title: "Schedule the launch review", description: "Agree on a time to review launch readiness.", owner: "Customer lead", stage: "Launch" },
-    { title: "Add the DNS record", description: "Acme IT adds the DNS record required for the launch configuration.", owner: "Acme IT", stage: "Launch", responsible_party: "client", blocker_reason: "The DNS record has not been added yet.", blocker_next_action: "Ask Acme IT to add the record and confirm when it is ready." },
-    { title: "Confirm go-live", description: "Complete the final review once the DNS record is available.", owner: "Implementation lead", stage: "Launch" }
+    { title: "Confirm merchant onboarding scope", description: "Agree on payment success measures, milestones, and the project owner.", owner: "Aditi Rao · Implementation lead", stage: "Kickoff", customer_visible: true, responsible_party: "client" },
+    { title: "Request GSTIN and KYC status", description: "Collect the GSTIN and record the current KYC verification status.", owner: "Priya Nair · Customer finance", stage: "Kickoff", customer_visible: true, responsible_party: "client" },
+    { title: "Map the settlement workflow", description: "Document the merchant's settlement steps and operational handoffs.", owner: "Aditi Rao · Implementation lead", stage: "Kickoff" },
+    { title: "Configure the merchant workspace", description: "Set up the workspace using the confirmed onboarding scope.", owner: "Rohan Mehta · Setup specialist", stage: "Configuration" },
+    { title: "Record WhatsApp Business callback details", description: "Track the callback setup owned by the customer's IT team.", owner: "Vikram Shah · Customer IT", stage: "Configuration", responsible_party: "client" },
+    { title: "Prepare masked sandbox test data", description: "Prepare representative payment scenarios for sandbox review.", owner: "Rohan Mehta · Setup specialist", stage: "Configuration" },
+    { title: "Confirm payment-role permissions", description: "Review access levels with the customer project owner.", owner: "Aditi Rao · Implementation lead", stage: "Configuration" },
+    { title: "Record sandbox callback test results", description: "Capture the customer's result for the configured webhook.", owner: "Vikram Shah · Customer IT", stage: "Testing", responsible_party: "client" },
+    { title: "Review role-based UAT guidance", description: "Prepare role-specific steps for the customer acceptance team.", owner: "Aditi Rao · Implementation lead", stage: "Testing" },
+    { title: "Collect enterprise sandbox UAT sign-off", description: "Record the customer's acceptance across agreed payment scenarios.", owner: "Meera Iyer · Customer UAT", stage: "Testing", responsible_party: "client" },
+    { title: "Schedule the launch-readiness review", description: "Agree on a time to review recorded checks and open work.", owner: "Priya Nair · Customer finance", stage: "Launch" },
+    { title: "Verify merchant DNS record", description: "Customer IT verifies the DNS TXT record for the webhook endpoint before production cutover.", owner: "Vikram Shah · Customer IT", stage: "Launch", responsible_party: "client", blocker_reason: "Customer IT has not verified the DNS record for the webhook endpoint.", blocker_next_action: "Send Vikram Shah the customer portal link to confirm the DNS record or name the next owner." },
+    { title: "Review the production cutover plan", description: "Review recorded checks before approving production cutover.", owner: "Aditi Rao · Implementation lead", stage: "Launch" }
   ];
   const stageGatesToPass = (currentStage, nextStage) => {
     const currentIndex = stageGateOrder.indexOf(currentStage);
@@ -38,10 +38,10 @@
     return nextIndex > currentIndex ? stageGateOrder.slice(currentIndex, nextIndex) : [];
   };
   const data = {
-    user: { id: ownerId, email: "owner@demo.invalid" },
+    user: { id: ownerId, email: "aditi.rao@demo.invalid" },
     workspace: {
       id: 9000,
-      name: "Northstar Demo Workspace",
+      name: "Sampurna Commerce · Demo",
       role: "owner",
       subscriptionExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString()
     },
@@ -50,50 +50,50 @@
     integrations: [],
     onboardingDismissed: false,
     members: [
-      { id: ownerId, email: "owner@demo.invalid", role: "owner", default_internal_cost_rate: 70, default_billable_rate: 150 },
-      { id: memberId, email: "teammate@demo.invalid", role: "contributor", default_internal_cost_rate: 45, default_billable_rate: 110 }
+      { id: ownerId, email: "aditi.rao@demo.invalid", role: "owner", default_internal_cost_rate: 70, default_billable_rate: 150 },
+      { id: memberId, email: "rohan.mehta@demo.invalid", role: "contributor", default_internal_cost_rate: 45, default_billable_rate: 110 }
     ],
     invites: [{
       id: 9003,
-      invited_email: "new.teammate@demo.invalid",
+      invited_email: "shreya.iyer@demo.invalid",
       expires_at: new Date(Date.now() + 6 * 86400000).toISOString(),
       created_at: new Date().toISOString()
     }],
     processes: [{
       id: 9010,
-      name: "Customer onboarding",
-      description: "A sample workflow for a new software customer.",
+      name: "FinTech merchant onboarding",
+      description: "A FinTech merchant onboarding workflow from kickoff through production review.",
       revision: 1,
       updated_at: new Date().toISOString(),
       checked: true,
       steps: demoWorkflow.map((step, index) => ({
         id: 9011 + index, ...step, position: index + 1, due_offset_days: index + 2,
         assignee_user_id: index % 2 ? memberId : ownerId,
-        assignee_email: index % 2 ? "teammate@demo.invalid" : "owner@demo.invalid",
+        assignee_email: index % 2 ? "rohan.mehta@demo.invalid" : "aditi.rao@demo.invalid",
         estimated_duration_days: 1,
         responsible_party: step.responsible_party || "relay",
         dependsOn: index ? [9010 + index] : []
       }))
     }],
     templates: [{
-      id: 9020, process_id: 9010, name: "Standard onboarding", revision: 2,
+      id: 9020, process_id: 9010, name: "Merchant onboarding", revision: 2,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       steps: null
     }],
     requirements: [
       { id: 9030, name: "Project contact email", description: "Who should receive setup updates?", required: true, input_type: "email", template_id: null },
-      { id: 9031, name: "Current website", description: "Share the website URL to use during setup.", required: false, input_type: "url", template_id: null }
+      { id: 9031, name: "GSTIN and KYC status", description: "Share the GSTIN and current verification status.", required: false, input_type: "text", template_id: null }
     ],
     implementations: [{
-      id: 9040, template_id: 9020, customer_name: "Acme Logistics", template_name: "Standard onboarding",
+      id: 9040, template_id: 9020, customer_name: "Sampurna Commerce", template_name: "FinTech merchant onboarding",
       created_at: dateOffset(-24), has_customer_link: true, escalation_email: "", escalation_delay_days: 5,
       base_onboarding_fee: 12000,       budget_type: "fixed_hours", budget_limit: 120,
       hard_lock_on_exceed: false, budgetBurn: { burn_pct: 50, logged_minutes: 3600, delivery_cost: 4200 },
       budgetOverrides: [], changeOrders: [{ id: 9050, status: "approved", additional_fee: 1500, task_ids: [9043] }],
-      target_launch_date: dateOffset(5), customer_owner_name: "Jordan Lee", customer_owner_email: "jordan@acme.example",
-      success_criteria: "Customer team completes a successful test and confirms the launch workflow.",
+      target_launch_date: dateOffset(5), customer_owner_name: "Priya Nair", customer_owner_email: "priya.nair@sampurna.example",
+      success_criteria: "Customer team completes sandbox payment scenarios and records UAT sign-off.",
       acceptance_status: "in_progress",
-      test_plan: "Run the configured workspace through the customer acceptance checklist.",
+      test_plan: "Record customer acceptance results for sandbox payment and callback scenarios.",
       training_status: "scheduled",
       support_owner_name: "Relay Support",
       support_owner_email: "support@relay.example",
@@ -101,28 +101,28 @@
       go_live_status: "at_risk",
       communication_channel: "Customer portal and Tuesday project call",
       communication_cadence: "Weekly and when a blocker changes",
-      communication_owner_name: "Jordan Lee",
-      communication_owner_email: "jordan@acme.example",
+      communication_owner_name: "Priya Nair",
+      communication_owner_email: "priya.nair@sampurna.example",
       procurement_status: "in_progress",
       security_status: "in_progress",
-      security_notes: "Security questionnaire and access review are in progress.",
-      integration_inventory: "API and domain configuration",
+      security_notes: "Customer security questionnaire and access review are in progress.",
+      integration_inventory: "Customer-side WhatsApp Business callback and Freshdesk webhook setup",
       integration_status: "in_progress",
       technical_setup_status: "tested",
-      technical_setup_notes: "DNS and sandbox setup are in progress.",
+      technical_setup_notes: "Customer-side callback setup and sandbox UAT are in progress.",
       change_management_status: "planned",
       adoption_notes: "Role-specific training and internal champions are planned.",
       early_validation_status: "in_progress",
       early_validation_notes: "Data and integration testing have started.",
       post_launch_support_plan: "Relay support owner, office hours, and escalation route.",
       duplicate_request_control: "Use the portal and shared request history; do not repeat a submitted request.",
-      sow_scope: "Configure and launch the standard onboarding workflow.",
-      sow_milestones: "Kickoff, configuration, acceptance testing, launch.",
+      sow_scope: "Coordinate merchant workspace setup, customer callbacks, and sandbox acceptance.",
+      sow_milestones: "Kickoff, configuration, sandbox UAT, launch review.",
       sow_exclusions: "Custom development and third-party system support.",
       stage_gate_status: "configuration",
-      financialPlan: { budget_amount: 12000, forecast_amount: 12000, actual_cost: 4200, invoice_status: "draft", invoice_reference: "SAMPLE-INV-100", margin_note: "Status and reference are fictional planning fields; Relay does not generate or send invoices." },
+      financialPlan: { budget_amount: 12000, forecast_amount: 12000, actual_cost: 4200, invoice_status: "draft", invoice_reference: "SAMPLE-INV-100", margin_note: "Manual invoice tracking · record the external invoice status and reference." },
       timeEntries: [
-        { id: 9051, task_id: 9041, minutes: 3600, billable: false, work_date: dateOffset(-1), note: "Sample setup and validation", user_id: memberId, user_email: "teammate@demo.invalid", internal_cost_rate_snapshot: 70, client_bill_rate_snapshot: 150, labor_cost: 4200, logged_at: new Date().toISOString() }
+        { id: 9051, task_id: 9041, minutes: 3600, billable: false, work_date: dateOffset(-1), note: "Merchant setup and sandbox validation", user_id: memberId, user_email: "rohan.mehta@demo.invalid", internal_cost_rate_snapshot: 70, client_bill_rate_snapshot: 150, labor_cost: 4200, logged_at: new Date().toISOString() }
       ],
       approvals: [],
       calendarEvents: [],
@@ -135,22 +135,22 @@
         return {
           id, title: step.title, description: step.description, owner: step.owner, position: index + 1,
           status: index < 11 ? "done" : isBlocker ? "in_progress" : "not_started",
-          updated_at: isBlocker ? new Date(Date.now() - 6 * 86400000).toISOString() : dateOffset(-1), stage: step.stage,
+          updated_at: isBlocker ? new Date(Date.now() - 4 * 86400000).toISOString() : dateOffset(-1), stage: step.stage,
           assignee_user_id: index % 2 ? memberId : ownerId,
-          assignee_email: index % 2 ? "teammate@demo.invalid" : "owner@demo.invalid",
+          assignee_email: index % 2 ? "rohan.mehta@demo.invalid" : "aditi.rao@demo.invalid",
           customer_visible: step.customer_visible === true,
           due_at: dateOffset(isBlocker ? -2 : index < 11 ? -1 : 4),
           is_blocked: isBlocker,
           blocker_reason: isBlocker ? step.blocker_reason : "",
           blocker_next_action: isBlocker ? step.blocker_next_action : "",
-          waiting_on: isBlocker ? "Acme IT" : index === 12 ? "Add the DNS record" : "",
+          waiting_on: isBlocker ? "Vikram Shah · Customer IT" : index === 12 ? "Verify merchant DNS record" : "",
           ...(index ? { dependsOn: [9040 + index] } : {}),
           ...(index < 11 ? { last_completed_at: dateOffset(-Math.max(1, 11 - index)) } : {})
         };
       }),
       requirements: [
         { id: 9030, name: "Project contact email", description: "Who should receive setup updates?", required: true, input_type: "email", value: "" },
-        { id: 9031, name: "Current website", description: "Share the website URL to use during setup.", required: false, input_type: "url", value: "https://acme.example" }
+        { id: 9031, name: "GSTIN and KYC status", description: "Share the GSTIN and current verification status.", required: false, input_type: "text", value: "" }
       ]
     }],
     customerTokens: new Map(),
@@ -503,38 +503,61 @@
 
   data.templates[0].steps = makeTemplate(data.processes[0], data.templates[0].name, data.templates[0].id).steps;
   data.templates[0].history = [
-    { revision: 2, name: "Standard onboarding", steps: data.templates[0].steps.map((step) => step.title), created_at: data.templates[0].updated_at },
-    { revision: 1, name: "Standard onboarding draft", steps: data.templates[0].steps.slice(0, 2).map((step) => step.title), created_at: data.templates[0].created_at }
+    { revision: 2, name: "Merchant onboarding", steps: data.templates[0].steps.map((step) => step.title), created_at: data.templates[0].updated_at },
+    { revision: 1, name: "Merchant onboarding draft", steps: data.templates[0].steps.slice(0, 2).map((step) => step.title), created_at: data.templates[0].created_at }
   ];
-  const brightwaveProcess = clone(data.processes[0]);
-  brightwaveProcess.id = 9060;
-  brightwaveProcess.name = "Short launch workflow";
-  brightwaveProcess.steps = brightwaveProcess.steps.slice(0, 5).map((step, index) => ({
-    ...step,
+  const hrWorkflow = [
+    { title: "Confirm HRIS onboarding scope", description: "Agree on employee-data scope and HR administrator contacts.", owner: "Aditi Rao · Implementation lead", stage: "Kickoff" },
+    { title: "Request HR administrator details", description: "Confirm the contacts who own setup and launch approval.", owner: "Ananya Menon · Customer HR", stage: "Kickoff", customer_visible: true, responsible_party: "client" },
+    { title: "Configure SAML SSO", description: "Track the customer's identity-provider setup and test result.", owner: "SutraHR IT", stage: "Configuration", responsible_party: "client" },
+    { title: "Map employee import fields", description: "Review employee-field mapping and the customer's approved import format.", owner: "SutraHR HR operations", stage: "Configuration", responsible_party: "client" },
+    { title: "Approve HR admin launch checklist", description: "Record the HR administrator's readiness review.", owner: "Ananya Menon · Customer HR", stage: "Launch", responsible_party: "client" }
+  ];
+  const sutraHrProcess = clone(data.processes[0]);
+  sutraHrProcess.id = 9060;
+  sutraHrProcess.name = "HRIS implementation";
+  sutraHrProcess.steps = hrWorkflow.map((step, index) => ({
     id: 9061 + index,
+    ...step,
     position: index + 1,
+    due_offset_days: index + 2,
+    assignee_user_id: index % 2 ? memberId : ownerId,
+    assignee_email: index % 2 ? "rohan.mehta@demo.invalid" : "aditi.rao@demo.invalid",
+    estimated_duration_days: 1,
+    responsible_party: step.responsible_party || "relay",
     dependsOn: index ? [9060 + index] : []
   }));
-  const brightwaveTemplate = {
-    id: 9070, process_id: brightwaveProcess.id, name: "Short launch workflow", revision: 1,
+  const sutraHrTemplate = {
+    id: 9070, process_id: sutraHrProcess.id, name: "HRIS implementation", revision: 1,
     created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-    steps: makeTemplate(brightwaveProcess, "Short launch workflow", 9070).steps,
+    steps: makeTemplate(sutraHrProcess, "HRIS implementation", 9070).steps,
     history: []
   };
-  const brightwave = clone(data.implementations[0]);
-  brightwave.id = 9080;
-  brightwave.template_id = brightwaveTemplate.id;
-  brightwave.customer_name = "Brightwave";
-  brightwave.template_name = brightwaveTemplate.name;
-  brightwave.created_at = dateOffset(-41);
-  brightwave.has_customer_link = false;
-  brightwave.target_launch_date = dateOffset(9);
-  brightwave.steps = brightwaveProcess.steps.map((step, index) => {
+  const sutraHr = clone(data.implementations[0]);
+  sutraHr.id = 9080;
+  sutraHr.template_id = sutraHrTemplate.id;
+  sutraHr.customer_name = "SutraHR";
+  sutraHr.template_name = sutraHrTemplate.name;
+  sutraHr.created_at = dateOffset(-41);
+  sutraHr.has_customer_link = false;
+  sutraHr.target_launch_date = dateOffset(9);
+  sutraHr.customer_owner_name = "Ananya Menon";
+  sutraHr.customer_owner_email = "ananya.menon@sutrahr.example";
+  sutraHr.success_criteria = "HR admins complete SSO validation and approve employee-field mapping.";
+  sutraHr.test_plan = "Review SAML SSO and employee-field mapping with the HR admin team.";
+  sutraHr.communication_owner_name = "Ananya Menon";
+  sutraHr.communication_owner_email = "ananya.menon@sutrahr.example";
+  sutraHr.security_notes = "HR data access review and SSO configuration are in progress.";
+  sutraHr.integration_inventory = "Customer-side SAML SSO and employee import setup";
+  sutraHr.technical_setup_notes = "Customer IT SSO configuration and employee-field mapping are in progress.";
+  sutraHr.sow_scope = "Coordinate SAML SSO, employee-field mapping, and HR admin launch review.";
+  sutraHr.sow_milestones = "Kickoff, SSO configuration, field mapping, launch review.";
+  sutraHr.steps = sutraHrProcess.steps.map((step, index) => {
     const open = index >= 2;
-    const owner = ["Brightwave IT", "Brightwave data team", "Brightwave project lead"][index - 2];
+    const owner = hrWorkflow[index].owner;
     return {
       id: 9081 + index,
-      title: ["Confirm project goals", "Gather workspace access", "Configure single sign-on", "Prepare import data", "Approve launch checklist"][index],
+      title: step.title,
       description: step.description,
       owner: open ? owner : step.owner,
       position: index + 1,
@@ -542,20 +565,20 @@
       updated_at: dateOffset(open ? -9 + index : -12 + index),
       stage: step.stage,
       assignee_user_id: index === 2 ? null : index % 2 ? memberId : ownerId,
-      assignee_email: index === 2 ? null : index % 2 ? "teammate@demo.invalid" : "owner@demo.invalid",
+      assignee_email: index === 2 ? null : index % 2 ? "rohan.mehta@demo.invalid" : "aditi.rao@demo.invalid",
       customer_visible: index === 1,
       due_at: dateOffset(open ? -3 : -8),
       is_blocked: open,
-      blocker_reason: open ? "The required setup information has not arrived." : "",
+      blocker_reason: open ? "HRIS setup details and the employee-field mapping need review." : "",
       blocker_next_action: open ? `Follow up with ${owner} for the next update.` : "",
       waiting_on: open ? owner : "",
       responsible_party: step.responsible_party || "relay",
       ...(index ? { dependsOn: [9080 + index] } : {})
     };
   });
-  data.processes.push(brightwaveProcess);
-  data.templates.push(brightwaveTemplate);
-  data.implementations.push(brightwave);
+  data.processes.push(sutraHrProcess);
+  data.templates.push(sutraHrTemplate);
+  data.implementations.push(sutraHr);
 
   function responseForImplementation(implementation) {
     if (!implementation) throw new Error("Implementation not found in the local demo data.");
@@ -833,7 +856,7 @@
       });
     }
     if (path === "/api/product/account" && method === "DELETE") {
-      return Promise.reject(new Error("Account deletion is disabled in local demo mode; no account or data was deleted."));
+      return Promise.reject(new Error("Manage account deletion from your signed-in workspace."));
     }
     if (path === "/api/product/help-chat" && method === "GET") {
       return Promise.resolve({ messages: clone(data.helpMessages) });
@@ -1096,7 +1119,7 @@
         customerInvitation = {
           sent: false,
           link: `${window.location.origin}/customer.html?token=${encodeURIComponent(token)}&demo=workspace`,
-          message: "Sample preview only. No email was sent."
+          message: "Sample customer portal link ready."
         };
       }
       return Promise.resolve({ implementation: responseForImplementation(implementation).implementation, customerInvitation });
@@ -1484,7 +1507,7 @@
         contact: clone((({ token: _token, ...item }) => item)(contact)),
         invitationSent: false,
         customerPortalUrl: `${window.location.origin}/customer.html?token=${encodeURIComponent(token)}&demo=workspace`,
-        message: "Sample preview only. No email was sent."
+        message: "Sample customer portal link ready."
       });
     }
     if ((match = path.match(/^\/api\/product\/implementations\/(\d+)\/customer-contacts\/(\d+)$/)) && method === "DELETE") {
@@ -1713,7 +1736,7 @@
     }
     if ((match = path.match(/^\/api\/product\/customer\/([A-Za-z0-9_-]+)\/renew$/)) && method === "POST") {
       return Promise.resolve({
-        message: "Sample preview only. No email was sent; return to the workspace to copy a sample invitation link."
+        message: "Sample customer portal link refreshed. Return to the workspace to review it."
       });
     }
     if ((match = path.match(/^\/api\/product\/implementations\/(\d+)\/steps\/(\d+)$/)) && method === "PATCH") {

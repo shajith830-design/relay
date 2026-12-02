@@ -97,8 +97,8 @@
 
   <div id="app-shell" class="app-shell" data-jcx-private hidden>
     <div class="local-demo-banner" id="local-demo-banner" role="note" hidden>
-      <span><strong>Sample:</strong> fictional · local only · no email or integrations run · <a href="product.html">Have an account? Open your live workspace</a></span>
-      <button class="local-demo-reset" type="button" data-reset-sample title="Reload the original sample data and clear local preview snapshots">Reset sample</button>
+      <span><strong>DEMO WORKSPACE</strong> · Sampurna Commerce · <a href="product.html">Open your live workspace</a></span>
+      <button class="local-demo-reset" type="button" data-reset-sample title="Restore the original demo workspace">Reset demo</button>
     </div>
     <main id="ray-demo-stage" class="ray-demo-stage" hidden>
       <a class="wordmark" href="index.html" aria-label="Relay Automation home"><img class="wordmark-logo" src="assets/Futuristic%20RA%20Tech%20Monogram%20Logo.png" alt=""><span class="wordmark-name"><span>Relay</span><small>Automation</small></span></a>
@@ -106,7 +106,7 @@
         <p class="eyebrow">Interactive product preview</p>
         <h1>Meet Ray, your Relay guide.</h1>
         <p>Ask how to map a process, create a reusable template, or guide a customer implementation.</p>
-        <p class="ray-demo-disclaimer">Preview mode: Ray uses built-in Relay answers. Nothing is sent to an external AI service or saved.</p>
+        <p class="ray-demo-disclaimer">Ray answers from Relay’s built-in product guidance.</p>
         <button class="button primary" id="ray-demo-open" type="button">Open Ray</button>
       </section>
     </main>
@@ -278,7 +278,7 @@
           <div class="panel-heading">
             <div>
               <h2 id="guide-sample-title">Using the Sample Workspace?</h2>
-              <p>It contains fictional example data. Changes are saved only in this browser and are not connected to a Relay account, database, HubSpot, or email delivery. Use your signed-in workspace for real customer work.</p>
+              <p>Explore the sample implementation and make changes in this browser. Sign in to manage live customer work, delivery, and connected workflows.</p>
             </div>
             <a class="button secondary" href="product.html?demo=workspace">Open Sample Workspace</a>
           </div>
@@ -466,24 +466,55 @@
           <section class="budget-burn-panel" id="implementation-budget-burn" aria-label="Project budget burn" data-plan-feature="financialProtection" data-role-capability="viewFinancials" hidden></section>
           <section class="sample-story-card" id="sample-story-card" aria-labelledby="sample-story-title" hidden>
             <div class="sample-story-heading">
-              <div><span class="sample-tag">Fictional sample customer</span><h3 id="sample-story-title">Acme Logistics</h3><p class="sample-story-intro">Four checkpoints. One fictional launch. No inbox archaeology required. Pick a stage to see its tasks.</p></div>
+              <div><span class="sample-tag">FINTECH IMPLEMENTATION</span><h3 id="sample-story-title">Sampurna Commerce</h3><p class="sample-story-intro">GSTIN + KYC → WhatsApp callback → sandbox UAT → launch review. Pick a stage to inspect owners and next steps.</p></div>
               <div class="sample-progress-ring" id="sample-progress-ring" role="progressbar" aria-label="Sample onboarding task progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="sample-progress-value">0%</span></div>
             </div>
             <ol class="sample-stage-path" id="sample-stage-path" aria-label="Sample onboarding path"></ol>
             <p class="sample-story-progress" id="sample-story-progress"></p>
             <div class="sample-blocker-card"><span class="sample-blocker-icon" aria-hidden="true">!</span><div><strong id="sample-blocker-title"></strong><p id="sample-blocker-description"></p><button class="text-button sample-blocker-action" id="sample-blocker-action" type="button" hidden>See this task</button></div></div>
-            <details class="sample-story-details"><summary>Why is this taking time?</summary><p id="sample-story-explanation"></p></details>
-            <div class="sample-nudge">
-              <label for="sample-nudge-draft">Try a follow-up draft. Edit it before copying.</label>
-              <div class="sample-nudge-tones" role="group" aria-label="Sample follow-up tone">
-                <button type="button" data-sample-tone="soft" aria-pressed="true">Friendly</button>
-                <button type="button" data-sample-tone="firm" aria-pressed="false">Direct</button>
-                <button type="button" data-sample-tone="escalation" aria-pressed="false">Escalation</button>
-              </div>
-              <textarea id="sample-nudge-draft" rows="4" maxlength="1600"></textarea>
-              <div class="sample-nudge-actions"><button class="button secondary" id="copy-sample-nudge" type="button">Copy draft</button><span>Copy only. Nothing is sent.</span></div>
-              <p id="sample-nudge-status" role="status" aria-live="polite"></p>
+            <div class="sample-rescue-grid" aria-label="Stuck-deal rescue example">
+              <section class="sample-rescue-panel">
+                <div class="sample-rescue-heading">
+                  <div><span class="sample-tag">STUCK-DEAL RESCUE</span><h4>Move the handoff forward</h4></div>
+                  <span class="sample-circuit-state" id="sample-rescue-circuit-state">BLOCKER OPEN</span>
+                </div>
+                <p class="sample-rescue-copy">Skip another portal login. Send the blocker owner a private link to customer-visible tasks and information requests.</p>
+                <button class="button secondary" id="generate-sample-customer-link" type="button">Generate no-login portal link</button>
+                <p class="sample-rescue-link-note">A new link replaces the current shared link. Customer tasks and supported document requests are available in the portal; never ask customers to paste secrets.</p>
+                <div class="sample-nudge">
+                  <label for="sample-nudge-draft">WhatsApp-ready follow-up · edit before sharing</label>
+                  <div class="sample-nudge-tones" role="group" aria-label="Sample follow-up tone">
+                    <button type="button" data-sample-tone="soft" aria-pressed="true">Friendly</button>
+                    <button type="button" data-sample-tone="firm" aria-pressed="false">Direct</button>
+                    <button type="button" data-sample-tone="escalation" aria-pressed="false">Escalation</button>
+                  </div>
+                  <textarea id="sample-nudge-draft" rows="4" maxlength="1600"></textarea>
+                  <div class="sample-nudge-actions">
+                    <button class="button secondary" id="copy-sample-nudge" type="button">Copy draft</button>
+                    <button class="button primary" id="open-sample-whatsapp" type="button" disabled>Open WhatsApp draft</button>
+                    <button class="button secondary" id="open-sample-email" type="button" disabled>Open email draft</button>
+                  </div>
+                  <p id="sample-nudge-status" role="status" aria-live="polite"></p>
+                </div>
+              </section>
+              <section class="sample-rescue-panel sample-revenue-panel" aria-labelledby="sample-rescue-value-heading">
+                <div class="sample-rescue-heading">
+                  <div><span class="sample-tag">TIME-TO-REVENUE</span><h4 id="sample-rescue-value-heading">See the cost of waiting</h4></div>
+                  <span class="sample-live-indicator" aria-hidden="true"></span>
+                </div>
+                <p class="sample-rescue-copy">Model the contract value associated with this onboarding delay.</p>
+                <label class="sample-acv-field" for="sample-annual-contract-value">Annual contract value <span>₹</span>
+                  <input id="sample-annual-contract-value" type="number" min="0" max="100000000000" step="1000" value="1200000" inputmode="numeric">
+                </label>
+                <div class="sample-revenue-metrics">
+                  <div><span>Current timing estimate</span><strong id="sample-stalled-value">₹0</strong><small>Based on observed waiting days</small></div>
+                  <div><span>Cleared from estimate</span><strong id="sample-released-value">₹0</strong><small>After the blocker is marked complete</small></div>
+                </div>
+                <button class="button secondary" id="complete-sample-blocker" type="button" hidden>Mark blocker complete</button>
+                <p class="sample-estimate-footnote">Estimate: annual contract value ÷ 365 × waiting days. A timing benchmark, not revenue lost or recovered.</p>
+              </section>
             </div>
+            <details class="sample-story-details"><summary>Why is this taking time?</summary><p id="sample-story-explanation"></p></details>
           </section>
           <nav id="implementation-section-nav" class="implementation-section-nav" aria-label="Implementation sections">
             <button type="button" data-implementation-jump="implementation-work-section" aria-controls="implementation-work-section">Work plan</button>

@@ -57,28 +57,64 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   const publicDir = path.join(__dirname, "..", "public");
   const homePage = readFileSync(path.join(publicDir, "index.html"), "utf8");
 
-  assert.match(homePage, /Every onboarding handoff, with a clear next step/);
-  assert.match(homePage, /class="home-visual-steps"/);
+  assert.match(homePage, /The zero-bloat, zero-login customer handoff tool for lean SaaS teams/);
+  assert.match(homePage, /data-circuit-preview/);
+  assert.match(homePage, /COIL · TRIGGER.*CONTACTS · CUSTOMER TASKS.*SWITCHBOARD · SCOPE.*STATUS LED · READINESS/s);
+  assert.match(homePage, /Verify GSTIN \+ KYC status/);
+  assert.match(homePage, /Record sandbox UAT sign-off/);
+  assert.match(homePage, /Sampurna Commerce/);
+  assert.match(homePage, /DEMO SCENARIO/);
+  assert.doesNotMatch(homePage, /A hands-on illustration using fictional technical setup data|Simulation only/i);
+  assert.doesNotMatch(homePage, /Maya Chen|Acme|Northstar|PacketPath/);
+  assert.match(homePage, /relay-home-circuit\.js/);
   assert.match(homePage, /class="home-process-path"/);
   assert.match(homePage, /product\.html\?demo=workspace/);
-  assert.match(homePage, /FICTIONAL EXAMPLE/);
+  assert.match(homePage, /DEMO SCENARIO/);
   assert.doesNotMatch(homePage, /id="(?:delay-estimator-form|calm-range|nudge-writer-form)"|relay-product-tour|home-pricing-section/);
-  assert.doesNotMatch(homePage, /₹2,999\/month|₹600 per active implementation/);
+  assert.match(homePage, /₹2,999\/month for 5 active implementations/);
+  assert.doesNotMatch(homePage, /₹600 per active implementation/);
 });
 
 test("solutions page maps onboarding friction to supported Relay workflows", () => {
   const publicDir = path.join(__dirname, "..", "public");
   const solutionsPage = readFileSync(path.join(publicDir, "features-services.html"), "utf8");
 
-  assert.match(solutionsPage, /Give every implementation a plan, an owner, and a next step/);
+  assert.match(solutionsPage, /Turn scattered customer handoffs into a repeatable workflow/);
+  assert.match(solutionsPage, /FOR SAAS TEAMS OUTGROWING SPREADSHEETS/);
   assert.match(solutionsPage, /private customer portal/i);
-  assert.match(solutionsPage, /Portal links can be revoked and expire/i);
-  assert.match(solutionsPage, /Custom CSV\/XLSX uploads require a scoped delegate.*malware scanning/i);
+  assert.match(solutionsPage, /Personal invitation links expire and can be revoked/i);
+  assert.match(solutionsPage, /replacing a shared implementation link invalidates its previous URL/i);
+  assert.match(solutionsPage, /Custom CSV\/XLSX uploads use a scoped delegate.*malware scanning/i);
   assert.doesNotMatch(solutionsPage, /information requests, questions, and files/i);
-  assert.match(solutionsPage, /Relay organizes recorded checks; it does not test a customer’s systems or certify a launch/i);
+  assert.match(solutionsPage, /Keep test outcomes and launch checks with the implementation; your team makes the go-live decision/i);
+  assert.match(solutionsPage, /Track customer-side WhatsApp Business API callbacks, Zoho setup, or Freshdesk webhooks/i);
   assert.match(solutionsPage, /newly matching Closed Won deals.*one Relay implementation per deal/i);
   assert.match(solutionsPage, /daily reminders for overdue tasks/i);
   assert.doesNotMatch(solutionsPage, /data-component-lab|electrical component|Salesforce|Jira|Linear/);
+});
+
+test("interactive workspace and estimators use concise demo and benchmark copy", () => {
+  const publicDir = path.join(__dirname, "..", "public");
+  const productPage = readFileSync(path.join(publicDir, "product.html"), "utf8");
+  const pricingPage = readFileSync(path.join(publicDir, "pricing.html"), "utf8");
+  const estimateTools = readFileSync(path.join(publicDir, "landing-tools.js"), "utf8");
+
+  assert.match(productPage, /DEMO WORKSPACE.*Sampurna Commerce/);
+  assert.match(productPage, /GSTIN \+ KYC.*WhatsApp callback.*sandbox UAT/);
+  assert.match(productPage, /STUCK-DEAL RESCUE.*Generate no-login portal link.*Open WhatsApp draft/s);
+  assert.match(productPage, /Annual contract value.*Current timing estimate.*Cleared from estimate/s);
+  assert.match(productPage, /timing benchmark, not revenue lost or recovered/i);
+  assert.doesNotMatch(productPage, /Fictional sample customer|Preview mode:|Sample preview only/);
+  assert.match(pricingPage, /PLAN SUGGESTION/);
+  assert.match(pricingPage, /Spreadsheets \/ Notion.*Enterprise portals.*Relay Starter/s);
+  assert.match(pricingPage, /Private customer links; no Relay password for your customers/);
+  assert.match(pricingPage, /What does ₹2,999\/month include/);
+  assert.match(pricingPage, /Can Relay guarantee a delayed invoice gets paid sooner/);
+  assert.doesNotMatch(pricingPage, /hundreds of dollars per seat|5-week implementation|5-minute setup/i);
+  assert.match(pricingPage, /Runs in your browser/);
+  assert.doesNotMatch(pricingPage, /Possible fit|not a quote|does not save or send/i);
+  assert.match(estimateTools, /Planning benchmark compares actual days with your team's target/);
+  assert.doesNotMatch(estimateTools, /not revenue lost|Refund and churn risks/i);
 });
 
 test("public sample workspace requires an explicit demo query and uses only the local adapter", async () => {
@@ -88,7 +124,7 @@ test("public sample workspace requires an explicit demo query and uses only the 
   const publicDemo = makeDemoAdapter(new Map(), { hostname: "relayautomation.tech" });
   assert.ok(publicDemo.adapter);
   const response = await publicDemo.adapter.request("/api/product/me");
-  assert.equal(response.workspace.name, "Northstar Demo Workspace");
+  assert.equal(response.workspace.name, "Sampurna Commerce · Demo");
 });
 
 test("financial read routes require a session without requiring an Origin header", () => {
@@ -109,9 +145,9 @@ test("sample workspace previews portfolio health, notification settings, and int
   const { adapter } = makeDemoAdapter();
   const workspace = await adapter.request("/api/product/workspace");
   const implementation = workspace.implementations.find((item) => item.id === 9040);
-  const acme = (await adapter.request("/api/product/implementations/9040")).implementation;
-  const brightwave = workspace.implementations.find((item) => item.customer_name === "Brightwave");
-  const suggestedOwnerTask = workspace.workQueueTasks.find((item) => item.title === "Configure single sign-on");
+  const sampurna = (await adapter.request("/api/product/implementations/9040")).implementation;
+  const sutraHr = workspace.implementations.find((item) => item.customer_name === "SutraHR");
+  const customerSsoTask = workspace.workQueueTasks.find((item) => item.title === "Configure SAML SSO");
   assert.equal(implementation.blocked_steps, 1);
   assert.equal(implementation.overdue_steps, 1);
   assert.equal(implementation.quiet_customer, true);
@@ -119,17 +155,31 @@ test("sample workspace previews portfolio health, notification settings, and int
   assert.equal(implementation.escalation_email, "");
   assert.equal(implementation.escalation_delay_days, 5);
   assert.match(implementation.projected_completion, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(implementation.customer_name, "Acme Logistics");
-  assert.equal(acme.steps.filter((step) => step.status === "done").length, 11);
-  assert.equal(acme.steps.length, 13);
-  assert.equal(acme.steps.find((step) => step.is_blocked).owner, "Acme IT");
-  assert.equal(brightwave.completed_steps, 2);
-  assert.equal(brightwave.total_steps, 5);
-  assert.equal(brightwave.blocked_steps, 3);
-  assert.equal(suggestedOwnerTask.responsible_party, "relay");
-  assert.equal(suggestedOwnerTask.assignee_user_id, null);
-  assert.equal(suggestedOwnerTask.waiting_on, "");
+  assert.equal(implementation.customer_name, "Sampurna Commerce");
+  assert.equal(sampurna.steps.filter((step) => step.status === "done").length, 11);
+  assert.equal(sampurna.steps.length, 13);
+  assert.equal(sampurna.steps.find((step) => step.is_blocked).owner, "Vikram Shah · Customer IT");
+  assert.equal(sampurna.steps.find((step) => step.is_blocked).title, "Verify merchant DNS record");
+  assert.equal(Math.floor((Date.now() - Date.parse(sampurna.steps.find((step) => step.is_blocked).updated_at)) / 86400000), 4);
+  assert.ok(sampurna.steps.some((step) => step.title === "Request GSTIN and KYC status"));
+  assert.ok(sampurna.steps.some((step) => step.title === "Record WhatsApp Business callback details"));
+  assert.ok(sampurna.steps.some((step) => step.title === "Collect enterprise sandbox UAT sign-off"));
+  assert.equal(sutraHr.completed_steps, 2);
+  assert.equal(sutraHr.total_steps, 5);
+  assert.equal(sutraHr.blocked_steps, 3);
+  assert.equal(sutraHr.steps[2].title, "Configure SAML SSO");
+  assert.equal(customerSsoTask.responsible_party, "client");
+  assert.equal(customerSsoTask.assignee_user_id, null);
+  assert.equal(customerSsoTask.waiting_on, "");
   assert.equal(workspace.notificationSettings.email_enabled, false);
+
+  await adapter.request("/api/product/implementations/9040/steps/9052", {
+    method: "PATCH",
+    body: { status: "done", isBlocked: false, blockerReason: "", blockerNextAction: "" }
+  });
+  const completedSampurna = (await adapter.request("/api/product/implementations/9040")).implementation;
+  assert.equal(completedSampurna.steps.find((step) => step.title === "Verify merchant DNS record").status, "done");
+  assert.equal(completedSampurna.steps.find((step) => step.title === "Verify merchant DNS record").is_blocked, false);
 
   const savedEscalation = await adapter.request("/api/product/implementations/9040/customer-escalation", {
     method: "PATCH",
@@ -358,8 +408,8 @@ test("marketing pages expose the sample demo and disclose current product bounda
   assert.doesNotMatch([homePage, aboutPage, founderPage, solutionsPage, demoPage, pricingPage].join("\n"), /Book a Demo|Book a demo|data-inquiry-type="Demo request"/);
   assert.match(homePage, /B2B SaaS customer onboarding/i);
   assert.match(aboutPage, /B2B SaaS customer onboarding workspace/i);
-  assert.match(homePage, /Every onboarding handoff, with a clear next step/i);
-  assert.match(homePage, /Review launch readiness/);
+  assert.match(homePage, /zero-bloat, zero-login customer handoff tool/i);
+  assert.match(homePage, /Launch review/);
   assert.match(homePage, /work queue ranks saved blockers, prerequisites, due dates, and launch targets/i);
   assert.match(homePage, /workspace-admin approval before sending/i);
   assert.match(homePage, /Explore the sample workspace/);
@@ -407,14 +457,15 @@ test("marketing pages expose the sample demo and disclose current product bounda
   for (const illustration of ["readiness", "ownership", "customer", "process"]) {
     assert.ok(existsSync(path.join(publicDir, "assets", `relay-home-${illustration}.svg`)));
   }
-  assert.doesNotMatch(homePage, /₹\s?2,999|₹\s?3,999|home-plan-(?:grid|card)|See plans from/);
+  assert.match(homePage, /₹2,999\/month for 5 active implementations/);
+  assert.doesNotMatch(homePage, /home-plan-(?:grid|card)|See plans from/);
   assert.match(homePage, /href="pricing\.html">Pricing<\/a>/);
   assert.match(homePage, /href="features-services\.html">Our Solutions<\/a>/);
   assert.match(readFileSync(path.join(publicDir, "relay-motion.js"), "utf8"), /"\.home-path-step"/);
   assert.doesNotMatch(homePage, /Built for B2B SaaS implementation teams and the customers they guide from kickoff to launch/);
   assert.match(demoPage, /Taking you to the Contact page/);
   assert.match(solutionsPage, /newly matching Closed Won deals.*one Relay implementation per deal/i);
-  assert.match(solutionsPage, /Links can be revoked and expire/i);
+  assert.match(solutionsPage, /Personal invitation links expire and can be revoked/i);
   assert.match(solutionsPage, /suggest a template from exact customer history or workspace usage/i);
   assert.match(solutionsPage, /work queue ranks recorded blockers, prerequisites, due dates, and launch targets/i);
   assert.match(solutionsPage, /wait for workspace-admin approval before delivery/i);
@@ -497,7 +548,7 @@ test("public marketing pages expose canonical SEO metadata and factual GEO conte
   assert.match(homeSchema[1], /Mohamed Shajith/);
   assert.doesNotMatch(homeSchema[1], /linkedin\.com\/in\/mohamed-shajith-relay|sameAs/i);
   assert.match(homeSchema[1], /"jobTitle": "Founder of Relay Automation"/);
-  assert.match(homeSchema[1], /Relay by Relay Automation is a B2B SaaS customer onboarding workspace/);
+  assert.match(homeSchema[1], /Relay is a zero-bloat customer handoff tool for lean SaaS teams/);
   assert.match(homeSchema[1], /"name": "Relay Automation"/);
   assert.match(homeSchema[1], /"name": "Relay"/);
 
@@ -522,8 +573,8 @@ test("public marketing pages expose canonical SEO metadata and factual GEO conte
   assert.deepEqual(faq.mainEntity.map(({ name }) => name), [
     "What does Relay help onboarding teams organize?",
     "How do customer contacts collaborate in Relay?",
-    "Is the sample workspace connected to a live customer account?",
-    "Does Relay certify that a customer is ready to launch?",
+    "Can Relay help coordinate GST, KYC, and webhook setup?",
+    "How does Relay support launch readiness?",
     "What should I share when I contact Relay?"
   ]);
   assert.doesNotMatch(faqSchema[1], /₹|2,999|3,999/);
@@ -794,7 +845,7 @@ test("public pages describe only verified product capabilities", () => {
   const publicCopy = [home, about, solutions, pricing].join("\n");
 
   for (const supported of [
-    "Process maps", "named customer contacts.*revoked and expire", "HubSpot", "email notifications",
+    "Process maps", "Personal invitation links expire and can be revoked", "HubSpot", "email notifications",
     "SOW tracking", "team capacity", "invoice status", "Task delegation"
   ]) {
     assert.match(publicCopy, new RegExp(supported, "i"));
@@ -819,8 +870,8 @@ test("Contact FAQ answers practical product questions and matches structured dat
   assert.deepEqual(faq.mainEntity.map(({ name }) => name), [
     "What does Relay help onboarding teams organize?",
     "How do customer contacts collaborate in Relay?",
-    "Is the sample workspace connected to a live customer account?",
-    "Does Relay certify that a customer is ready to launch?",
+    "Can Relay help coordinate GST, KYC, and webhook setup?",
+    "How does Relay support launch readiness?",
     "What should I share when I contact Relay?"
   ]);
   assert.doesNotMatch(faqSchema[1], /₹|2,999|3,999/);
@@ -861,7 +912,7 @@ test("local customer links work across tabs, validate submissions, and rotate", 
   const firstPage = makeDemoAdapter(storage).adapter;
   const portal = await firstPage.request(`/api/product/customer/${firstToken}`);
 
-  assert.equal(portal.customerName, "Acme Logistics");
+  assert.equal(portal.customerName, "Sampurna Commerce");
   assert.equal(portal.requirements.find((item) => item.name === "Project contact email").required, true);
   assert.equal(portal.tasks.length, 2);
   assert.equal(portal.tasks[1].waiting, false);
@@ -910,7 +961,7 @@ test("local customer links work across tabs, validate submissions, and rotate", 
   );
   assert.equal(
     (await makeDemoAdapter(storage).adapter.request(`/api/product/customer/${replacementToken}`)).customerName,
-    "Acme Logistics"
+    "Sampurna Commerce"
   );
 });
 
@@ -955,7 +1006,7 @@ test("sample customer contacts can use launch plans, questions, and file sharing
     body: { email: "morgan@example.test", displayName: "Morgan Demo" }
   });
   assert.equal(invitation.invitationSent, false);
-  assert.match(invitation.message, /No email was sent/);
+  assert.match(invitation.message, /Sample customer portal link ready/);
   const token = new URL(invitation.customerPortalUrl).searchParams.get("token");
   assert.ok(token);
   const portal = await adapter.request(`/api/product/customer/${token}`);
@@ -1053,7 +1104,7 @@ test("sample implementation tracks communication, approval, security, integratio
     body: {
       communicationChannel: "Weekly customer call",
       communicationCadence: "Every Tuesday",
-      communicationOwnerName: "Jordan Lee",
+      communicationOwnerName: "Priya Nair",
       communicationOwnerEmail: "jordan@example.test",
       procurementStatus: "approved",
       securityStatus: "in_progress",

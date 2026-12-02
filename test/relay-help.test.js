@@ -70,7 +70,7 @@ test("Ray answers additional client questions without promising unsupported feat
   const questions = [
     ["How do we move our existing onboarding process into Relay?", /does not currently import.*Process map.*CSV/i],
     ["Can we import customers or tasks from a spreadsheet?", /does not currently import.*spreadsheet/i],
-    ["Can we try Relay before inviting the whole team?", /Sample Workspace.*fictional.*free-trial account/i],
+    ["Can we try Relay before inviting the whole team?", /Sample Workspace.*preloaded onboarding records.*product demo, not a free-trial account/i],
     ["What’s the best way to set up our first customer launch?", /first launch.*Process map.*template/i],
     ["Can I change a task after an implementation has started?", /edit the task.*due date.*does not rewrite existing ones/i],
     ["How do I know who owns the next action?", /select the customer.*assignee.*can’t see your workspace/i],

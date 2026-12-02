@@ -109,7 +109,7 @@ function relayHelpReply(message, workspaceContext) {
     return "Relay does not currently import onboarding processes, customers, or tasks from spreadsheets. Rebuild your workflow in Process map, check it, then save it as a template. Relay can export portfolio summaries to CSV, but that export is not an import format.";
   }
   if (/\b(trial|try relay|evaluate relay)\b|\b(before|without)\s+inviting\b/.test(question)) {
-    return "You can explore Relay’s public Sample Workspace before inviting your team; it contains fictional records and saves changes only in your browser. It is not a production workspace or a free-trial account. For a guided evaluation, book a demo or contact Relay.";
+    return "Open Relay’s public Sample Workspace to explore preloaded onboarding records. Edits stay in this browser; your signed-in workspace handles live customer work. It’s a product demo, not a free-trial account. For a guided evaluation, book a demo or contact Relay.";
   }
   if (/(?:first.{0,35}(?:customer|client).{0,35}(?:launch|onboard|implementation|setup)|(?:best|how).{0,25}(?:start|set up).{0,25}(?:first|customer))/.test(question)) {
     return "For a first launch, map your repeatable steps in Process map, run the readiness check, and save the checked workflow as a template. Then start an implementation from that template, assign owners and due dates, add only needed customer-information requests, and share its private link.";

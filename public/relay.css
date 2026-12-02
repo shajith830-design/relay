@@ -655,6 +655,18 @@ h1::after {
 .pricing-page .page-hero { background: linear-gradient(120deg, #f8fbff 0%, #fff 64%, #eff8ff 100%); }
 .pricing-page .pricing-hero-content h1 { max-width: 780px; color: #0f233e; letter-spacing: -.055em; }
 .pricing-hero-note { margin: 18px 0 0; font-size: 13px !important; }
+.pricing-compare-section { padding-block: 48px 56px; background: linear-gradient(180deg, #f8fafc, #fff); }
+.pricing-compare-section .section-head { margin-bottom: 25px; }
+.pricing-compare-grid { display: grid; align-items: stretch; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pricing-compare-card { min-width: 0; border: 1px solid #dfe6ed; border-radius: 15px; padding: 21px; background: #fff; box-shadow: 0 10px 24px rgb(15 23 42 / 4%); }
+.pricing-compare-card h3 { margin: 8px 0 16px; color: #172f43; font-size: 19px; letter-spacing: -.03em; }
+.pricing-compare-card dl { display: grid; gap: 0; margin: 0; }
+.pricing-compare-card dl > div { border-top: 1px solid #e8edf2; padding: 12px 0; }
+.pricing-compare-card dt { color: #526878; font-size: 10px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.pricing-compare-card dd { margin: 5px 0 0; color: #334b5d; font-size: 12px; line-height: 1.55; }
+.pricing-compare-card-relay { border-color: #57a9d1; background: linear-gradient(150deg, #f0f9ff, #fff 76%); box-shadow: 0 15px 34px rgb(2 132 199 / 10%); }
+.pricing-compare-card-relay h3, .pricing-compare-card-relay dd strong { color: #075985; }
+.pricing-compare-note { max-width: 900px; margin: 14px 0 0; color: #64748b; font-size: 11px; line-height: 1.55; }
 .pricing-plans-section { padding-top: 42px; }
 .plan-card { padding: clamp(22px, 2.5vw, 30px); }
 .plan-card-featured { border-width: 2px; }
@@ -664,8 +676,15 @@ h1::after {
 .plan-card .muted { min-height: 48px; margin: 0; font-size: 14px; }
 .plan-highlights { gap: 9px !important; margin: 18px 0 !important; padding-left: 18px !important; font-size: 13px !important; }
 .plan-card > .button { margin-top: 0; }
+.plan-card > .text-link { margin-top: 13px; font-size: 12px; text-align: center; }
 .pricing-details-section { background: #f8fafc; }
 .pricing-details-section .section-head { margin-bottom: 26px; }
+.pricing-faq { margin-top: 44px; }
+.pricing-faq .section-head { margin-bottom: 20px; }
+.pricing-faq-grid { display: grid; gap: 13px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pricing-faq-grid article { border: 1px solid #e0e7ef; border-radius: 12px; padding: 18px; background: #fff; }
+.pricing-faq-grid h3 { margin: 0; color: #172f43; font-size: 14px; line-height: 1.45; }
+.pricing-faq-grid p { margin: 9px 0 0; color: #526878; font-size: 12px; line-height: 1.65; }
 .pricing-page .plan-comparison { min-width: 760px; }
 .pricing-page .plan-comparison th, .pricing-page .plan-comparison td { padding: 13px 15px; font-size: 13px; line-height: 1.5; }
 .pricing-page .plan-comparison tbody th { width: 36%; }
@@ -749,6 +768,9 @@ h1::after {
   .home-benefit-card { padding: 21px; }
   .home-flow-layout { gap: 26px; }
   .pricing-plans-section { padding-top: 26px; }
+  .pricing-compare-grid, .pricing-faq-grid { grid-template-columns: 1fr; }
+  .pricing-compare-section { padding-block: 36px 40px; }
+  .pricing-compare-card { padding: 18px; }
 }
 @media (max-width: 490px) {
   .home-proof-items { grid-template-columns: 1fr; gap: 0; padding-block: 8px; }
