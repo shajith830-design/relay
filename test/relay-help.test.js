@@ -2,7 +2,13 @@
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { relayHelpReply, requiresWorkspaceContext } = require("../public/relay-help");
+const {
+  looksLikeRayTaskStatusCommand,
+  getRayWorkspaceTaskMode,
+  parseRayTaskStatusCommand,
+  relayHelpReply,
+  requiresWorkspaceContext
+} = require("../public/relay-help");
 
 test("Ray responds naturally to common greetings", () => {
   assert.match(relayHelpReply("hii"), /Hi! I’m Ray/);
@@ -161,6 +167,14 @@ test("Ray uses only supplied workspace evidence for status, sync, and approval q
       failedSyncs: 1
     },
     blockedItems: [{ title: "Configure SSO", customerName: "Example Corp" }],
+    nextTasks: [{
+      title: "Review sandbox results",
+      customerName: "Example Corp",
+      owner: "Sam",
+      status: "in_progress",
+      dueAt: "2026-12-05",
+      isBlocked: false
+    }],
     syncFailures: [{ provider: "Jira", count: 1 }]
   };
 
@@ -171,7 +185,49 @@ test("Ray uses only supplied workspace evidence for status, sync, and approval q
   const implementationCountQuestion = "How many implementations are active in this workspace?";
   assert.equal(requiresWorkspaceContext(implementationCountQuestion), true);
   assert.match(relayHelpReply(implementationCountQuestion, context), /2 active implementations and 7 open tasks/i);
+  assert.equal(requiresWorkspaceContext("Which tasks are overdue?"), true);
+  assert.match(relayHelpReply("What should I do next?", context), /Next up:.*Review sandbox results.*Example Corp.*owner: Sam/s);
+  const overdueContext = {
+    taskMode: "overdue",
+    taskCount: 1,
+    nextTasks: [{
+      title: "Review sandbox results",
+      customerName: "Example Corp",
+      owner: "Sam",
+      status: "in_progress",
+      dueAt: "2026-11-30",
+      isBlocked: false
+    }]
+  };
+  assert.match(relayHelpReply("Which tasks are overdue?", overdueContext), /1 overdue implementation task[\s\S]*Review sandbox results.*due 2026-11-30/);
   assert.match(relayHelpReply("How many active implementations can we run?", context), /Starter includes up to 3 members.*5 active implementations.*Growth includes up to 10 members.*20 active implementations/i);
   assert.match(relayHelpReply("What is blocked?"), /I can’t see your workspace data.*Open Overview/i);
   assert.match(relayHelpReply("Should I collect a customer password?", context), /Don’t collect passwords/i);
+});
+
+test("Ray classifies task queries so workspace results can be filtered to the requested set", () => {
+  assert.equal(getRayWorkspaceTaskMode("Which tasks are overdue?"), "overdue");
+  assert.equal(getRayWorkspaceTaskMode("Show blocked tasks"), "blocked");
+  assert.equal(getRayWorkspaceTaskMode("What tasks are due soon?"), "due");
+  assert.equal(getRayWorkspaceTaskMode("Which tasks are assigned to me?"), "assigned_to_me");
+  assert.equal(getRayWorkspaceTaskMode("Which tasks are assigned?"), "assigned");
+  assert.equal(getRayWorkspaceTaskMode("Which tasks are waiting?"), "waiting");
+  assert.equal(getRayWorkspaceTaskMode("What should I do next?"), "next");
+});
+
+test("Ray accepts only explicit, quoted task-status instructions for updates", () => {
+  assert.deepEqual(
+    parseRayTaskStatusCommand("Mark task “Configure sandbox” as done."),
+    { taskTitle: "Configure sandbox", status: "done" }
+  );
+  assert.deepEqual(
+    parseRayTaskStatusCommand('Set the step "Map customer workflow" to in progress'),
+    { taskTitle: "Map customer workflow", status: "in_progress" }
+  );
+  assert.deepEqual(
+    parseRayTaskStatusCommand('Complete task "Review sandbox results"'),
+    { taskTitle: "Review sandbox results", status: "done" }
+  );
+  assert.equal(parseRayTaskStatusCommand("Mark the first task as done"), null);
+  assert.equal(looksLikeRayTaskStatusCommand("Mark the first task as done"), true);
 });

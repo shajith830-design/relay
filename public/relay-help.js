@@ -2,11 +2,70 @@
 
 const currentWorkspaceQuestionPattern =
   /(what (?:needs|requires) attention|what should i (?:do|review) next|what(?:'s| is) blocked|what(?:'s| is) overdue|current (?:workspace )?(?:status|health)|how is (?:my )?workspace doing|workspace status|how many (?:active )?implementations?(?: are)?(?: active)? in (?:this|my|the) workspace)/;
+const workspaceTaskQuestionPattern =
+  /\b(?:tasks?|work items?)\b.*\b(?:overdue|blocked|due|open|next|waiting|assigned)\b|\b(?:overdue|blocked|due|open|next|waiting|assigned)\b.*\b(?:tasks?|work items?)\b/;
+
+function getRayWorkspaceTaskMode(message) {
+  const question = String(message || "").toLocaleLowerCase();
+  if (/\b(overdue|past due|late)\b/.test(question)) return "overdue";
+  if (/\bblocked\b/.test(question)) return "blocked";
+  if (/\bdue\b/.test(question)) return "due";
+  if (/\bassigned to me\b|\bmy assigned tasks\b/.test(question)) return "assigned_to_me";
+  if (/\bassigned\b/.test(question)) return "assigned";
+  if (/\bwaiting\b/.test(question)) return "waiting";
+  return "next";
+}
+
+function parseRayTaskStatusCommand(message) {
+  const text = String(message || "").trim();
+  const patterns = [
+    /^(?:please\s+)?(?:mark|set|change|update)\s+(?:the\s+)?(?:task|step)\s+["“]([^"”]{1,160})["”]\s+(?:as|to)\s+(not started|in progress|done|complete(?:d)?)[.!?]?$/i,
+    /^(?:please\s+)?(?:complete|finish)\s+(?:the\s+)?(?:task|step)\s+["“]([^"”]{1,160})["”][.!?]?$/i
+  ];
+  for (const [index, pattern] of patterns.entries()) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const requested = index === 1 ? "done" : match[2].toLocaleLowerCase();
+    return {
+      taskTitle: match[1].trim(),
+      status: requested === "complete" || requested === "completed" ? "done" : requested.replaceAll(" ", "_")
+    };
+  }
+  return null;
+}
+
+function looksLikeRayTaskStatusCommand(message) {
+  const question = String(message || "").toLocaleLowerCase();
+  return /\b(?:mark|set|change|update|complete|finish)\b/.test(question)
+    && /\b(?:task|step)\b/.test(question)
+    && /\b(?:not started|in progress|done|complete|completed)\b/.test(question);
+}
 
 function relayWorkspaceContextReply(question, context) {
   if (!context || typeof context !== "object") return "";
   const metrics = context.metrics || {};
   const asksCurrentWork = currentWorkspaceQuestionPattern.test(question);
+  const asksWorkspaceTasks = workspaceTaskQuestionPattern.test(question);
+  const nextTasks = Array.isArray(context.nextTasks) ? context.nextTasks.slice(0, 5) : [];
+  const taskCount = Number(context.taskCount) || 0;
+  const taskMode = context.taskMode || getRayWorkspaceTaskMode(question);
+  const taskSummary = nextTasks.map((task) => {
+    const customer = task.customerName ? ` for ${task.customerName}` : "";
+    const owner = task.owner ? ` · owner: ${task.owner}` : "";
+    const due = task.dueAt ? ` · due ${task.dueAt}` : "";
+    const blocked = task.isBlocked ? " · blocked" : "";
+    const waiting = task.waitingOn ? ` · waiting on ${task.waitingOn}` : "";
+    return `• ${task.title}${customer} (${String(task.status || "not started").replaceAll("_", " ")}${blocked}${waiting}${owner}${due})`;
+  }).join("\n");
+  if (asksWorkspaceTasks) {
+    const category = taskMode === "overdue" ? "overdue"
+      : taskMode === "blocked" ? "blocked"
+        : taskMode === "due" ? "due in the next 7 days"
+          : taskMode === "assigned_to_me" ? "assigned to you"
+            : taskMode === "assigned" ? "assigned" : taskMode === "waiting" ? "waiting on prerequisites" : "open";
+    if (!taskCount) return `There are no ${category} implementation tasks in the current workspace snapshot.`;
+    return `I found ${taskCount} ${category} implementation task${taskCount === 1 ? "" : "s"}. Here are the highest-priority ${nextTasks.length}:\n${taskSummary}\nI only read workspace records; I have not changed anything.`;
+  }
   if (asksCurrentWork) {
     const items = [];
     if (Number(metrics.blockedTasks) > 0) items.push(`${metrics.blockedTasks} blocked`);
@@ -15,11 +74,13 @@ function relayWorkspaceContextReply(question, context) {
     if (Number(metrics.pendingApprovals) > 0) items.push(`${metrics.pendingApprovals} external actions awaiting review`);
     if (Number(metrics.failedSyncs) > 0) items.push(`${metrics.failedSyncs} integration sync failures`);
     const overview = `The current workspace snapshot shows ${metrics.activeImplementations || 0} active implementation${Number(metrics.activeImplementations) === 1 ? "" : "s"} and ${metrics.openTasks || 0} open task${Number(metrics.openTasks) === 1 ? "" : "s"}`;
-    if (!items.length) return `${overview}. No blockers, overdue work, missing required inputs, or failed syncs are recorded. Review task details for the latest evidence; I won’t change records or contact anyone.`;
+    if (!items.length) {
+      return `${overview}. No blockers, overdue work, missing required inputs, or failed syncs are recorded.${nextTasks.length ? `\nNext up:\n${taskSummary}` : ""}\nReview task details for the latest evidence; I won’t change records or contact anyone.`;
+    }
     const examples = Array.isArray(context.blockedItems)
       ? context.blockedItems.slice(0, 3).map((item) => `${item.title}${item.customerName ? ` (${item.customerName})` : ""}`).join("; ")
       : "";
-    return `${overview}. Needs attention: ${items.join(", ")}.${examples ? ` Recorded blocked tasks include: ${examples}.` : ""} Review the listed work in Relay; I won’t change records or contact anyone.`;
+    return `${overview}. Needs attention: ${items.join(", ")}.${examples ? ` Recorded blocked tasks include: ${examples}.` : ""}${nextTasks.length ? `\nNext up:\n${taskSummary}` : ""}\nReview the listed work in Relay; I won’t change records or contact anyone.`;
   }
 
   const asksSyncHealth = /\b(sync|synchroni[sz]ation)\b/.test(question)
@@ -42,6 +103,7 @@ function relayWorkspaceContextReply(question, context) {
 function requiresWorkspaceContext(message) {
   const question = String(message || "").toLocaleLowerCase().trim();
   return currentWorkspaceQuestionPattern.test(question)
+    || workspaceTaskQuestionPattern.test(question)
     || (/\b(sync|synchroni[sz]ation)\b/.test(question) && /(fail|error|status|healthy|stale|retry|current|last)/.test(question))
     || /(pending|waiting|awaiting).{0,30}(approval|review)|(approval|review).{0,30}(pending|waiting|awaiting)/.test(question);
 }
@@ -338,15 +400,25 @@ function relayHelpReply(message, workspaceContext) {
     return "Open Process map; Relay selects your current map automatically. Add steps with instructions and responsible roles, run the check, then choose Create template. The progress steps at the top are clickable, and optional timing, prerequisites, and customer visibility are under More options.";
   }
   if (/(what can you do|what can you help|who are you|what is relay|what does relay|can you help me|help me get started|^help$)/.test(question)) {
-    return "I’m Ray, Relay’s built-in product guide. I can help with process maps, templates, customer implementation tasks, customer-information requests, workspace settings, and safe deletion or cleanup steps. What are you trying to do?";
+    return "I’m Ray, Relay’s built-in product guide. I can answer Relay workflow questions, review workspace tasks and next steps, and apply a safe task-status update when you provide the exact quoted title and status. External messages and provider updates stay behind Relay’s admin approval flow. What are you trying to do?";
   }
-  return "I don’t have a matching built-in answer yet, and I don’t want to guess. Tell me what you’re trying to do and which Relay section or button you’re looking at. I can guide you through process maps, templates, customer work, customer information, team settings, plans, and supported deletion steps; I can’t perform changes for you. For account-specific or billing help, contact Relay support.";
+  return "I don’t have a matching built-in answer yet, and I don’t want to guess. Tell me what you’re trying to do and which Relay section or button you’re looking at. I can guide you through process maps, templates, customer work, customer information, team settings, plans, and supported deletion steps. I only apply a task-status update when you give the exact quoted title and status, and I won’t contact customers or external providers. For account-specific or billing help, contact Relay support.";
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { relayHelpReply, relayWorkspaceContextReply, requiresWorkspaceContext };
+  module.exports = {
+    looksLikeRayTaskStatusCommand,
+    getRayWorkspaceTaskMode,
+    parseRayTaskStatusCommand,
+    relayHelpReply,
+    relayWorkspaceContextReply,
+    requiresWorkspaceContext
+  };
 }
 if (typeof window !== "undefined") {
+  window.parseRayTaskStatusCommand = parseRayTaskStatusCommand;
+  window.getRayWorkspaceTaskMode = getRayWorkspaceTaskMode;
+  window.looksLikeRayTaskStatusCommand = looksLikeRayTaskStatusCommand;
   window.relayHelpReply = relayHelpReply;
   window.relayRequiresWorkspaceContext = requiresWorkspaceContext;
 }

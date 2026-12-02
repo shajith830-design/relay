@@ -12,7 +12,11 @@ const financialOperationsSource = readFileSync(path.join(__dirname, "..", "publi
 const adapterSource = readFileSync(path.join(__dirname, "..", "public", "product-demo.js"), "utf8");
 const productRoutesSource = readFileSync(path.join(__dirname, "..", "product-routes.js"), "utf8");
 
-function makeDemoAdapter(storage = new Map(), { search = "?demo=workspace", hostname = "127.0.0.1" } = {}) {
+function makeDemoAdapter(storage = new Map(), {
+  search = "?demo=workspace",
+  hostname = "127.0.0.1",
+  rayResponse
+} = {}) {
   const window = {
     location: {
       search,
@@ -22,7 +26,8 @@ function makeDemoAdapter(storage = new Map(), { search = "?demo=workspace", host
     localStorage: {
       getItem: (key) => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, String(value))
-    }
+    },
+    relayDemoAgentResponse: rayResponse
   };
   runInNewContext(governanceSource, { window });
   runInNewContext(financialOperationsSource, { window });
@@ -125,6 +130,29 @@ test("public sample workspace requires an explicit demo query and uses only the 
   assert.ok(publicDemo.adapter);
   const response = await publicDemo.adapter.request("/api/product/me");
   assert.equal(response.workspace.name, "Sampurna Commerce · Demo");
+});
+
+test("sample Ray applies exact task updates automatically and only to local sample tasks", async () => {
+  const action = {
+    implementationId: 9040,
+    taskId: 9053,
+    requestedStatus: "in_progress"
+  };
+  const { adapter } = makeDemoAdapter(new Map(), {
+    rayResponse: () => ({ answer: "Done. Updated the sample task.", action })
+  });
+  const before = await adapter.request("/api/product/implementations/9040");
+  const initialStatus = before.implementation.steps.find((step) => step.id === action.taskId).status;
+  const proposed = await adapter.request("/api/product/help-chat", {
+    method: "POST",
+    body: { message: 'Set task "Review the production cutover plan" to in progress' }
+  });
+  assert.match(proposed.message.content, /^Done\./);
+  assert.equal(Object.hasOwn(proposed.message, "action"), false);
+  assert.equal(Object.hasOwn((await adapter.request("/api/product/help-chat")).messages.at(-1), "action"), false);
+  const implementation = await adapter.request("/api/product/implementations/9040");
+  assert.notEqual(implementation.implementation.steps.find((step) => step.id === action.taskId).status, initialStatus);
+  assert.equal(implementation.implementation.steps.find((step) => step.id === action.taskId).status, "in_progress");
 });
 
 test("financial read routes require a session without requiring an Origin header", () => {

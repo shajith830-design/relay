@@ -663,7 +663,7 @@ function renderHelpMessages() {
   if (!state.helpMessages.length) {
     const empty = document.createElement("p");
     empty.className = "help-empty";
-    empty.textContent = "Hi! I’m Ray. I can explain Relay’s features and guide you through using them. What would you like help with?";
+    empty.textContent = "Hi! I’m Ray. I can answer Relay questions, review workspace tasks, and prepare status changes for your confirmation. What would you like help with?";
     container.append(empty);
     return;
   }
@@ -687,10 +687,56 @@ function renderHelpMessages() {
   container.scrollTop = container.scrollHeight;
 }
 
+function rayDemoAgentResponse(message) {
+  const command = window.parseRayTaskStatusCommand(message);
+  if (window.looksLikeRayTaskStatusCommand(message) && !command) {
+    return {
+      answer: "I can update a task only when you give its exact title in quotation marks. For example: mark task “Configure sandbox” as done."
+    };
+  }
+  if (command) {
+    const matches = (state.data.implementations || []).flatMap((implementation) =>
+      (implementation.steps || [])
+        .filter((task) => task.title.toLocaleLowerCase() === command.taskTitle.toLocaleLowerCase())
+        .map((task) => ({ implementation, task }))
+    );
+    if (!matches.length) return { answer: `I could not find an active sample task with the exact title “${command.taskTitle}”. Check the task title and try again; I have not changed anything.` };
+    if (matches.length > 1) return { answer: `I found multiple sample tasks titled “${command.taskTitle}”. Tell me which customer’s task you mean; I have not changed anything.` };
+    const { implementation, task } = matches[0];
+    if (task.status === command.status) return { answer: `“${task.title}” is already ${command.status.replaceAll("_", " ")}. I have not changed anything.` };
+    if (command.status === "done" && (task.is_blocked || task.waiting_on || task.waiting)) {
+      return { answer: `“${task.title}” is blocked or waiting on a prerequisite. Resolve that in the sample workspace before marking it done.` };
+    }
+    const action = {
+      implementationId: implementation.id,
+      taskId: task.id,
+      requestedStatus: command.status
+    };
+    return {
+      answer: `Done. I changed “${task.title}” for ${implementation.customer_name} from ${task.status.replaceAll("_", " ")} to ${command.status.replaceAll("_", " ")} in this local sample, as requested. No customer or external provider was contacted.`,
+      action
+    };
+  }
+  return { answer: rayDemoReply(message) };
+}
+
 function rayDemoReply(message) {
   if (!isWorkspaceDemo) return window.relayHelpReply(message);
   const tasks = state.data.workQueueTasks || [];
   const integrations = state.data.integrations || [];
+  const taskMode = window.getRayWorkspaceTaskMode(message);
+  const currentUserId = state.data.members?.find((member) => member.role === "owner")?.id;
+  const today = new Date().toISOString().slice(0, 10);
+  const dueWithinWeek = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  const matchingTasks = tasks.filter((task) => {
+    if (taskMode === "overdue") return task.due_at && task.due_at < today;
+    if (taskMode === "blocked") return task.is_blocked;
+    if (taskMode === "due") return task.due_at && task.due_at >= today && task.due_at <= dueWithinWeek;
+    if (taskMode === "assigned_to_me") return task.assignee_user_id === currentUserId;
+    if (taskMode === "assigned") return Boolean(task.assignee_user_id);
+    if (taskMode === "waiting") return Boolean(task.waiting_on);
+    return true;
+  });
   const workspaceContext = {
     metrics: {
       activeImplementations: (state.data.implementations || []).length,
@@ -705,12 +751,24 @@ function rayDemoReply(message) {
       title: task.title,
       customerName: task.customer_name
     })),
+    taskMode,
+    taskCount: matchingTasks.length,
+    nextTasks: matchingTasks.slice(0, 5).map((task) => ({
+      title: task.title,
+      customerName: task.customer_name,
+      owner: task.owner,
+      status: task.status,
+      dueAt: task.due_at,
+      isBlocked: task.is_blocked,
+      waitingOn: task.waiting_on
+    })),
     syncFailures: []
   };
   return window.relayHelpReply(message, workspaceContext);
 }
 
 window.relayDemoReply = rayDemoReply;
+window.relayDemoAgentResponse = rayDemoAgentResponse;
 
 async function loadHelpHistory() {
   const result = await api("/api/product/help-chat");
@@ -3721,9 +3779,10 @@ document.getElementById("help-form").addEventListener("submit", async (event) =>
   button.disabled = true;
   status.textContent = "Ray is preparing an answer...";
   if (isRayDemo) {
+    const response = rayDemoAgentResponse(message);
     state.helpMessages.push(
       { role: "user", content: message },
-      { role: "assistant", content: rayDemoReply(message) }
+      { role: "assistant", content: response.answer, ...(response.action ? { action: response.action } : {}) }
     );
     input.value = "";
     status.textContent = "";
@@ -3742,6 +3801,9 @@ document.getElementById("help-form").addEventListener("submit", async (event) =>
     input.value = "";
     status.textContent = "";
     renderHelpMessages();
+    if (window.parseRayTaskStatusCommand(message) && result.message.content.startsWith("Done.")) {
+      await loadWorkspace();
+    }
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -5006,7 +5068,7 @@ async function initialize() {
     appShell.hidden = false;
     document.getElementById("local-demo-banner").hidden = false;
     document.getElementById("help-privacy-note").textContent =
-      "Ray answers from built-in Relay guidance and selected task and sync status.";
+      "Ray uses built-in guidance and local sample data. Exact, safe task-status commands update this preview only; no external messages are sent.";
     await loadPreferences();
     await loadOnboarding();
     showProduct();

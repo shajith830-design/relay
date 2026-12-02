@@ -15,7 +15,13 @@ const {
   isWorkspaceAdmin
 } = require("./product-authorization");
 const { getPlanDetails } = require("./product-plans");
-const { relayHelpReply, requiresWorkspaceContext } = require("./public/relay-help");
+const {
+  getRayWorkspaceTaskMode,
+  looksLikeRayTaskStatusCommand,
+  parseRayTaskStatusCommand,
+  relayHelpReply,
+  requiresWorkspaceContext
+} = require("./public/relay-help");
 const { buildOperationsReport } = require("./public/operations-report");
 const { createJustOneCXIdentity } = require("./justonecx-identity");
 const { overdueCriticalClientTaskIds } = require("./implementation-scheduling");
@@ -1566,9 +1572,23 @@ function installProductRoutes(app, db, isProduction) {
     });
   }
 
-  async function loadRayWorkspaceContext(workspaceId, features, capabilities) {
+  async function loadRayWorkspaceContext(workspaceId, userId, features, capabilities, message) {
     const report = await loadOperationsReport(workspaceId, features);
-    const [blockedItems, syncFailures] = await Promise.all([
+    const taskMode = getRayWorkspaceTaskMode(message);
+    const taskFilter = `
+      AND ($2 != 'overdue' OR (step.due_at != '' AND step.due_at < CURRENT_DATE::text))
+      AND ($2 != 'blocked' OR step.is_blocked = TRUE)
+      AND ($2 != 'due' OR (step.due_at != '' AND step.due_at >= CURRENT_DATE::text
+        AND step.due_at <= (CURRENT_DATE + 7)::text))
+      AND ($2 != 'assigned_to_me' OR step.assignee_user_id = $3)
+      AND ($2 != 'assigned' OR step.assignee_user_id IS NOT NULL)
+      AND ($2 != 'waiting' OR EXISTS (
+        SELECT 1 FROM product_implementation_step_dependencies dependency
+        JOIN product_implementation_steps parent ON parent.id = dependency.depends_on_step_id
+        WHERE dependency.implementation_step_id = step.id AND parent.status != 'done'
+      ))
+    `;
+    const [blockedItems, syncFailures, nextTasks, taskCount] = await Promise.all([
       features.blockers
         ? database.prepare(`
           SELECT step.title, implementation.customer_name AS "customerName"
@@ -1592,14 +1612,44 @@ function installProductRoutes(app, db, isProduction) {
           ) failures
           GROUP BY provider ORDER BY provider
         `).all(workspaceId)
-        : Promise.resolve([])
+        : Promise.resolve([]),
+      database.prepare(`
+        SELECT step.title, implementation.customer_name AS "customerName", step.owner,
+          step.status, step.due_at AS "dueAt", step.is_blocked AS "isBlocked",
+          COALESCE((
+            SELECT parent.title FROM product_implementation_step_dependencies dependency
+            JOIN product_implementation_steps parent ON parent.id = dependency.depends_on_step_id
+            WHERE dependency.implementation_step_id = step.id AND parent.status != 'done'
+            LIMIT 1
+          ), '') AS "waitingOn"
+        FROM product_implementation_steps step
+        JOIN product_implementations implementation ON implementation.id = step.implementation_id
+        WHERE implementation.workspace_id = $1 AND implementation.archived_at IS NULL
+          AND step.status != 'done'
+          ${taskFilter}
+        ORDER BY step.is_blocked DESC,
+          CASE WHEN step.due_at != '' AND step.due_at < CURRENT_DATE::text THEN 0 ELSE 1 END,
+          NULLIF(step.due_at, '') ASC NULLS LAST, step.id
+        LIMIT 5
+      `).all(workspaceId, taskMode, userId),
+      database.prepare(`
+        SELECT COUNT(*) AS count
+        FROM product_implementation_steps step
+        JOIN product_implementations implementation ON implementation.id = step.implementation_id
+        WHERE implementation.workspace_id = $1 AND implementation.archived_at IS NULL
+          AND step.status != 'done'
+          ${taskFilter}
+      `).get(workspaceId, taskMode, userId)
     ]);
     return {
       metrics: {
         ...report.metrics,
         pendingApprovals: capabilities.administerWorkspace ? report.metrics.pendingApprovals : null
       },
+      taskMode,
+      taskCount: Number(taskCount.count) || 0,
       blockedItems,
+      nextTasks,
       syncFailures: syncFailures.map((failure) => ({
         provider: failure.provider === "hubspot" ? "HubSpot"
           : failure.provider === "salesforce" ? "Salesforce"
@@ -1607,6 +1657,82 @@ function installProductRoutes(app, db, isProduction) {
         count: Number(failure.count) || 0
       }))
     };
+  }
+
+  async function applyRayTaskStatusCommand({
+    workspaceId,
+    userId,
+    email,
+    ip,
+    implementationId,
+    taskId,
+    beforeStatus,
+    requestedStatus,
+    features
+  }) {
+    return database.transaction(async () => {
+      const task = await database.prepare(`
+        SELECT step.status, step.is_blocked, step.title, implementation.customer_name,
+          implementation.archived_at
+        FROM product_implementation_steps step
+        JOIN product_implementations implementation ON implementation.id = step.implementation_id
+        WHERE step.id = $1 AND implementation.id = $2 AND implementation.workspace_id = $3
+        FOR UPDATE OF step, implementation
+      `).get(taskId, implementationId, workspaceId);
+      if (!task || task.archived_at) {
+        return { error: "This task is no longer active. Review the current workspace and try again." };
+      }
+      if (task.status !== beforeStatus) {
+        return { error: "This task changed while Ray was preparing the update. Review its current status and try again." };
+      }
+      if (task.status === requestedStatus) return { unchanged: true, task };
+      if (task.is_blocked && features.blockers && requestedStatus === "done") {
+        return { error: `“${task.title}” is blocked. Resolve its blocker in Relay before marking it done.` };
+      }
+      if (requestedStatus === "done" && features.dependencies) {
+        const waiting = await database.prepare(`
+          SELECT parent.title FROM product_implementation_step_dependencies dependency
+          JOIN product_implementation_steps parent ON parent.id = dependency.depends_on_step_id
+          WHERE dependency.implementation_step_id = $1 AND parent.status != 'done'
+          LIMIT 1
+        `).get(taskId);
+        if (waiting) {
+          return { error: `“${task.title}” is waiting on prerequisite “${waiting.title}”. Complete that first.` };
+        }
+      }
+      const lockedByChangeOrder = await database.prepare(`
+        SELECT 1 FROM product_change_order_steps linked
+        JOIN product_change_orders change_order ON change_order.id = linked.change_order_id
+        WHERE linked.step_id = $1 AND change_order.status = 'pending_client'
+        LIMIT 1
+      `).get(taskId);
+      if (lockedByChangeOrder) {
+        return { error: `“${task.title}” is locked by a pending change order. Resolve that review in Relay first.` };
+      }
+      const updated = await database.prepare(`
+        UPDATE product_implementation_steps SET status = $1, updated_at = CURRENT_TIMESTAMP
+        WHERE id = $2 AND implementation_id = $3 AND status = $4
+      `).run(requestedStatus, taskId, implementationId, beforeStatus);
+      if (!updated.changes) {
+        return { error: "This task changed before Ray could apply the update. Review it and try again." };
+      }
+      await writeAuditLog({
+        workspaceId,
+        implementationId,
+        actorId: `user:${userId}`,
+        actorEmail: email,
+        ipAddress: ip,
+        action: "ray.task_status_updated",
+        diff: {
+          taskId,
+          taskTitle: task.title,
+          before: beforeStatus,
+          after: requestedStatus,
+          explicitUserInstruction: true
+        }
+      });
+      return { task, beforeStatus, requestedStatus };
+    });
   }
 
   app.use("/api/product", (req, res, next) => {
@@ -2310,28 +2436,80 @@ function installProductRoutes(app, db, isProduction) {
     const message = requiredText(req.body.message, 1200);
     if (!message) return sendError(res, 400, "Enter a Relay question up to 1,200 characters.");
 
-    const workspaceContext = requiresWorkspaceContext(message)
-      ? await loadRayWorkspaceContext(
-        req.product.workspaceId,
-        req.product.planDetails.features,
-        req.product.capabilities
-      )
-      : null;
-    const answer = relayHelpReply(message, workspaceContext);
+    const taskCommand = parseRayTaskStatusCommand(message);
+    let answer;
+    if (looksLikeRayTaskStatusCommand(message) && !taskCommand) {
+      answer = "I can update a task only when you give its exact title in quotation marks. For example: mark task “Configure sandbox” as done.";
+    } else if (taskCommand && !req.product.capabilities.manageTasks) {
+      answer = "Your workspace role does not allow task changes. I can still help you review workspace status and next steps.";
+    } else if (taskCommand) {
+      const matches = await database.prepare(`
+        SELECT implementation.id AS "implementationId", implementation.customer_name AS "customerName",
+          step.id AS "taskId", step.title, step.status, step.is_blocked AS "isBlocked"
+        FROM product_implementation_steps step
+        JOIN product_implementations implementation ON implementation.id = step.implementation_id
+        WHERE implementation.workspace_id = $1 AND implementation.archived_at IS NULL
+          AND lower(step.title) = lower($2)
+        ORDER BY implementation.id, step.id
+        LIMIT 6
+      `).all(req.product.workspaceId, taskCommand.taskTitle);
+      if (!matches.length) {
+        answer = `I could not find an active task with the exact title “${taskCommand.taskTitle}” in this workspace. Check the task title and try again; I have not changed anything.`;
+      } else if (matches.length > 1) {
+        const locations = matches.slice(0, 5).map((task) => task.customerName).join(", ");
+        answer = `I found multiple active tasks titled “${taskCommand.taskTitle}” (${locations}). Tell me which customer’s task you mean; I have not changed anything.`;
+      } else {
+        const task = matches[0];
+        if (task.status === taskCommand.status) {
+          answer = `“${task.title}” for ${task.customerName} is already ${task.status.replaceAll("_", " ")}. I have not changed anything.`;
+        } else {
+          const update = await applyRayTaskStatusCommand({
+            workspaceId: req.product.workspaceId,
+            userId,
+            email: req.product.email,
+            ip: req.ip,
+            implementationId: task.implementationId,
+            taskId: task.taskId,
+            beforeStatus: task.status,
+            requestedStatus: taskCommand.status,
+            features: req.product.planDetails.features
+          });
+          if (update.error) {
+            answer = update.error;
+          } else if (update.unchanged) {
+            answer = `“${update.task.title}” for ${update.task.customer_name} is already ${update.task.status.replaceAll("_", " ")}.`;
+          } else {
+            answer = `Done. I changed “${update.task.title}” for ${update.task.customer_name} from ${update.beforeStatus.replaceAll("_", " ")} to ${update.requestedStatus.replaceAll("_", " ")} in Relay, as you asked. This is an internal update only; no customer or external provider was contacted.`;
+          }
+        }
+      }
+    } else {
+      const workspaceContext = requiresWorkspaceContext(message)
+        ? await loadRayWorkspaceContext(
+          req.product.workspaceId,
+          req.product.userId,
+          req.product.planDetails.features,
+          req.product.capabilities,
+          message
+        )
+        : null;
+      answer = relayHelpReply(message, workspaceContext);
+    }
     if (!answer || answer.length > 4000) return sendError(res, 500, "Ray could not prepare a reply. Please contact Relay support.");
 
-    const savedMessage = await database.transaction(async () => {
+    const saved = await database.transaction(async () => {
       const insert = database.prepare(
         "INSERT INTO product_help_messages (user_id, role, content) VALUES ($1, $2, $3) RETURNING id"
       );
       await (insert.run(userId, "user", message));
       const assistantMessage = await (insert.run(userId, "assistant", answer.trim()));
-      return await (database.prepare(
+      const savedMessage = await (database.prepare(
         "SELECT id, role, content, created_at FROM product_help_messages WHERE id = $1 AND user_id = $2"
       ).get(assistantMessage.lastInsertRowid, userId));
+      return savedMessage;
     });
 
-    return res.json({ message: savedMessage });
+    return res.json({ message: saved });
   });
 
   app.get("/api/product/workspace", requireSession, async (req, res) => {

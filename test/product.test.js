@@ -931,11 +931,55 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   const implementationId = start.data.implementation.id;
   assert.equal(start.data.customerPortalToken, undefined);
   const engineeringTask = await testQuery(`
-    SELECT id, title FROM product_implementation_steps
+    SELECT id, title, status FROM product_implementation_steps
     WHERE implementation_id = $1 AND status != 'done'
     ORDER BY position, id LIMIT 1
   `, [implementationId]);
   assert.ok(engineeringTask.rows[0]);
+  const requestedTaskStatus = engineeringTask.rows[0].status === "not_started" ? "in_progress" : "not_started";
+  const requestedTaskStatusLabel = requestedTaskStatus.replaceAll("_", " ");
+  const taskStatusCommand = `Set task "${engineeringTask.rows[0].title}" to ${requestedTaskStatusLabel}`;
+  const crossOriginRayUpdate = await request("/api/product/help-chat", {
+    method: "POST",
+    cookie: ownerCookie,
+    origin: "https://attacker.example",
+    body: { message: taskStatusCommand }
+  });
+  assert.equal(crossOriginRayUpdate.response.status, 403);
+  const rayTaskUpdate = await request("/api/product/help-chat", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { message: taskStatusCommand }
+  });
+  assert.equal(rayTaskUpdate.response.status, 200, JSON.stringify(rayTaskUpdate.data));
+  assert.equal(rayTaskUpdate.data.message.action, undefined);
+  assert.match(rayTaskUpdate.data.message.content, /Done\. I changed/);
+  const rayTaskHistory = await request("/api/product/help-chat", { cookie: ownerCookie });
+  assert.match(rayTaskHistory.data.messages.at(-1).content, /Done\. I changed/);
+  const updatedRayTask = await testQuery(
+    "SELECT status FROM product_implementation_steps WHERE id = $1",
+    [engineeringTask.rows[0].id]
+  );
+  assert.equal(updatedRayTask.rows[0].status, requestedTaskStatus);
+  const repeatedRayCommand = await request("/api/product/help-chat", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { message: taskStatusCommand }
+  });
+  assert.equal(repeatedRayCommand.response.status, 200);
+  assert.match(repeatedRayCommand.data.message.content, /is already/);
+  const rayUpdateAudit = await testQuery(`
+    SELECT diff FROM audit_logs
+    WHERE workspace_id = $1 AND action = 'ray.task_status_updated'
+    ORDER BY created_at DESC LIMIT 1
+  `, [ownerAccount.workspace.id]);
+  assert.equal(rayUpdateAudit.rows[0].diff.explicitUserInstruction, true);
+  assert.equal(rayUpdateAudit.rows[0].diff.taskId, engineeringTask.rows[0].id);
+  const reupdatedRayTask = await testQuery(
+    "SELECT status FROM product_implementation_steps WHERE id = $1",
+    [engineeringTask.rows[0].id]
+  );
+  assert.equal(reupdatedRayTask.rows[0].status, requestedTaskStatus);
   const jiraConfiguration = {
     baseUrl: "https://relay-team.atlassian.net",
     email: "integration@relay.example",

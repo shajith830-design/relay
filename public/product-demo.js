@@ -867,13 +867,24 @@
     }
     if (path === "/api/product/help-chat" && method === "POST") {
       if (!body.message?.trim()) return Promise.reject(new Error("Enter a Relay question up to 1,200 characters."));
-      const answer = window.relayDemoReply(body.message);
-      data.helpMessages.push(
-        { id: nextId++, role: "user", content: body.message, created_at: new Date().toISOString() },
-        { id: nextId++, role: "assistant", content: answer, created_at: new Date().toISOString() }
-      );
-      data.helpMessages = data.helpMessages.slice(-50);
-      return Promise.resolve({ message: clone(data.helpMessages.at(-1)) });
+      const response = window.relayDemoAgentResponse
+        ? window.relayDemoAgentResponse(body.message)
+        : { answer: window.relayDemoReply(body.message) };
+      const saveResponse = () => {
+        data.helpMessages.push(
+          { id: nextId++, role: "user", content: body.message, created_at: new Date().toISOString() },
+          { id: nextId++, role: "assistant", content: response.answer, created_at: new Date().toISOString() }
+        );
+        data.helpMessages = data.helpMessages.slice(-50);
+        return { message: clone(data.helpMessages.at(-1)) };
+      };
+      if (response.action) {
+        return request(`/api/product/implementations/${response.action.implementationId}/steps/${response.action.taskId}`, {
+          method: "PATCH",
+          body: { status: response.action.requestedStatus }
+        }).then(saveResponse);
+      }
+      return Promise.resolve(saveResponse());
     }
     if (path === "/api/product/invites" && method === "POST") {
       const email = String(body.email || "").trim().toLowerCase();
