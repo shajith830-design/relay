@@ -63,7 +63,9 @@ test("an empty workspace does not show clear checks before work exists", () => {
   const path = elements["workspace-signal-path"].innerHTML;
 
   assert.equal((path.match(/workspace-signal-step connected/g) || []).length, 0);
-  assert.equal((path.match(/workspace-signal-step idle/g) || []).length, 3);
+  assert.equal((path.match(/workspace-signal-step idle/g) || []).length, 4);
+  assert.doesNotMatch(path, /workspace-progress-light|0%/);
+  assert.match(path, /<span class="workspace-signal-light" aria-hidden="true">2<\/span>/);
   assert.match(path, /no tasks to assign/);
   assert.match(path, /no customer plans to review/);
   assert.equal(elements["workspace-circuit-status"].textContent, "No customer plans yet · signal awaiting activity");
@@ -78,6 +80,8 @@ test("recorded customer work shows clear indicators when it has no attention fla
   const path = elements["workspace-signal-path"].innerHTML;
 
   assert.equal((path.match(/workspace-signal-step connected/g) || []).length, 3);
+  assert.match(path, /workspace-progress-light/);
+  assert.match(path, />50%<\/span>/);
   assert.match(path, /workspace-signal-step current/);
   assert.equal(elements["workspace-circuit-status"].textContent, "No tracked flags · signal steady");
   assert.equal(elements["workspace-circuit-status"].dataset.level, "clear");

@@ -1155,13 +1155,13 @@ function renderWorkspaceCircuitBoard(implementations, activeCount, needsAttentio
     : hasCustomerPlans ? "no implementations flagged" : "no customer plans to review";
   const checkpoints = [
     { label: "Customer plans", value: String(activeCount), detail: "active in this workspace", filter: "all", state: hasCustomerPlans ? "connected" : "idle" },
-    { label: "Task progress", value: totals.tasks ? `${totals.done}/${totals.tasks}` : "—", detail: totals.tasks ? "tasks complete" : "no tasks recorded yet", filter: "all", state: totals.done === totals.tasks && totals.tasks ? "connected" : "current", progress: taskPercent },
+    { label: "Task progress", value: totals.tasks ? `${totals.done}/${totals.tasks}` : "—", detail: totals.tasks ? "tasks complete" : "no tasks recorded yet", filter: "all", state: !hasRecordedTasks ? "idle" : totals.done === totals.tasks ? "connected" : "current", progress: hasRecordedTasks ? taskPercent : null },
     { label: "Unassigned", value: String(totals.unassigned), detail: unassignedDetail, filter: "unassigned", state: totals.unassigned ? "attention" : hasRecordedTasks ? "connected" : "idle" },
     { label: "Needs attention", value: String(needsAttention), detail: attentionDetail, filter: "yes", state: needsAttention ? "attention" : hasCustomerPlans ? "connected" : "idle" }
   ];
   path.innerHTML = checkpoints.map((checkpoint, index) => `<li class="workspace-signal-step ${checkpoint.state}">
     <button type="button" data-circuit-filter="${checkpoint.filter}" aria-label="Open implementations: ${escapeHtml(checkpoint.label)}, ${escapeHtml(checkpoint.value)} ${escapeHtml(checkpoint.detail)}">
-      ${index === 1
+      ${index === 1 && checkpoint.progress !== null
         ? '<span class="workspace-signal-light workspace-progress-light" aria-hidden="true"><svg viewBox="0 0 40 40"><circle class="workspace-progress-track" cx="20" cy="20" r="16"></circle><circle class="workspace-progress-value" cx="20" cy="20" r="16" style="stroke-dashoffset: ' + (100 - checkpoint.progress) + ';"></circle></svg><span>' + checkpoint.progress + '%</span></span>'
         : '<span class="workspace-signal-light" aria-hidden="true">' + (checkpoint.state === "connected" ? "✓" : checkpoint.state === "attention" ? "!" : index + 1) + '</span>'}
       <span class="workspace-signal-copy"><strong>${escapeHtml(checkpoint.value)}</strong><span>${escapeHtml(checkpoint.label)}</span><small>${escapeHtml(checkpoint.detail)}</small></span>
