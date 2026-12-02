@@ -132,6 +132,19 @@ test("public sample workspace requires an explicit demo query and uses only the 
   assert.equal(response.workspace.name, "Sampurna Commerce · Demo");
 });
 
+test("sample workspace hides sign-in until its local demo initializes", () => {
+  const publicDir = path.join(__dirname, "..", "public");
+  const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
+  const productCss = readFileSync(path.join(publicDir, "product.css"), "utf8");
+  const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
+
+  assert.ok(productHtml.indexOf('classList.add("workspace-demo-loading")') < productHtml.indexOf('href="product.css"'));
+  assert.match(productHtml, /id="demo-loading-screen"[^>]*role="status"/);
+  assert.match(productCss, /html\.workspace-demo-loading #auth-screen\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(productCss, /html\.workspace-demo-loading #demo-loading-screen\s*\{\s*display:\s*grid;\s*\}/);
+  assert.match(productScript, /classList\.remove\("workspace-demo-loading"\)/);
+});
+
 test("sample Ray applies exact task updates automatically and only to local sample tasks", async () => {
   const action = {
     implementationId: 9040,

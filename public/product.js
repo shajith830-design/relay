@@ -1145,12 +1145,19 @@ function renderWorkspaceCircuitBoard(implementations, activeCount, needsAttentio
     done: summary.done + (Number(item.completed_steps) || 0),
     unassigned: summary.unassigned + (Number(item.unowned_steps) || 0)
   }), { tasks: 0, done: 0, unassigned: 0 });
+  const hasCustomerPlans = activeCount > 0 || implementations.length > 0;
+  const hasRecordedTasks = totals.tasks > 0;
   const taskPercent = totals.tasks ? Math.round((totals.done / totals.tasks) * 100) : 0;
+  const unassignedDetail = !hasRecordedTasks ? "no tasks to assign"
+    : totals.unassigned === 1 ? "task needs an owner" : "tasks need an owner";
+  const attentionDetail = needsAttention
+    ? needsAttention === 1 ? "implementation flagged" : "implementations flagged"
+    : hasCustomerPlans ? "no implementations flagged" : "no customer plans to review";
   const checkpoints = [
-    { label: "Customer plans", value: String(activeCount), detail: "active in this workspace", filter: "all", state: activeCount ? "connected" : "idle" },
+    { label: "Customer plans", value: String(activeCount), detail: "active in this workspace", filter: "all", state: hasCustomerPlans ? "connected" : "idle" },
     { label: "Task progress", value: totals.tasks ? `${totals.done}/${totals.tasks}` : "—", detail: totals.tasks ? "tasks complete" : "no tasks recorded yet", filter: "all", state: totals.done === totals.tasks && totals.tasks ? "connected" : "current", progress: taskPercent },
-    { label: "Unassigned", value: String(totals.unassigned), detail: totals.unassigned === 1 ? "task needs an owner" : "tasks need an owner", filter: "unassigned", state: totals.unassigned ? "attention" : "connected" },
-    { label: "Needs attention", value: String(needsAttention), detail: needsAttention === 1 ? "implementation flagged" : "implementations flagged", filter: "yes", state: needsAttention ? "attention" : "connected" }
+    { label: "Unassigned", value: String(totals.unassigned), detail: unassignedDetail, filter: "unassigned", state: totals.unassigned ? "attention" : hasRecordedTasks ? "connected" : "idle" },
+    { label: "Needs attention", value: String(needsAttention), detail: attentionDetail, filter: "yes", state: needsAttention ? "attention" : hasCustomerPlans ? "connected" : "idle" }
   ];
   path.innerHTML = checkpoints.map((checkpoint, index) => `<li class="workspace-signal-step ${checkpoint.state}">
     <button type="button" data-circuit-filter="${checkpoint.filter}" aria-label="Open implementations: ${escapeHtml(checkpoint.label)}, ${escapeHtml(checkpoint.value)} ${escapeHtml(checkpoint.detail)}">
@@ -1164,8 +1171,8 @@ function renderWorkspaceCircuitBoard(implementations, activeCount, needsAttentio
   const status = document.getElementById("workspace-circuit-status");
   status.textContent = needsAttention
     ? `${needsAttention} ${needsAttention === 1 ? "implementation" : "implementations"} flagged · check the connection`
-    : "No tracked flags · signal steady";
-  status.dataset.level = needsAttention ? "attention" : "clear";
+    : hasCustomerPlans ? "No tracked flags · signal steady" : "No customer plans yet · signal awaiting activity";
+  status.dataset.level = needsAttention ? "attention" : hasCustomerPlans ? "clear" : "idle";
   document.getElementById("workspace-circuit-footnote").textContent =
     "Click a stage to open the matching implementation list.";
 }
@@ -5066,6 +5073,7 @@ async function initialize() {
     };
     document.getElementById("auth-screen").hidden = true;
     appShell.hidden = false;
+    document.documentElement.classList.remove("workspace-demo-loading");
     document.getElementById("local-demo-banner").hidden = false;
     document.getElementById("help-privacy-note").textContent =
       "Ray uses built-in guidance and local sample data. Exact, safe task-status commands update this preview only; no external messages are sent.";

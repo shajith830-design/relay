@@ -8,6 +8,11 @@
   <meta name="theme-color" content="#ffffff">
   <meta name="referrer" content="no-referrer">
   <title>Relay | B2B SaaS customer onboarding workspace</title>
+  <script>
+    if (new URLSearchParams(window.location.search).get("demo") === "workspace") {
+      document.documentElement.classList.add("workspace-demo-loading");
+    }
+  </script>
   <link rel="stylesheet" href="product.css">
   <script src="implementation-work-queue.js" defer></script>
   <script src="implementation-governance.js" defer></script>
@@ -19,6 +24,13 @@
   <script src="product.js" defer></script>
 </head>
 <body class="product-page">
+  <main id="demo-loading-screen" class="auth-screen demo-loading-screen" role="status" aria-live="polite">
+    <section class="auth-card">
+      <p class="eyebrow">Sample workspace</p>
+      <h1>Loading the sample workspace...</h1>
+      <p class="muted">Opening the local demo. No sign-in is needed.</p>
+    </section>
+  </main>
   <main id="auth-screen" class="auth-screen">
     <a class="wordmark" href="index.html" aria-label="Relay Automation home"><img class="wordmark-logo" src="assets/Futuristic%20RA%20Tech%20Monogram%20Logo.png" alt=""><span class="wordmark-name"><span>Relay</span><small>Automation</small></span></a>
     <section class="auth-card" aria-labelledby="auth-title">

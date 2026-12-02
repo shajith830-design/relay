@@ -61,6 +61,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .eyebrow { margin: 0; color: var(--blue); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 .muted, .section-intro p, .panel-heading p { color: var(--muted); }
 .auth-screen { display: grid; min-height: 100vh; align-content: center; justify-items: center; gap: 22px; padding: 32px 18px; background: linear-gradient(135deg, #edf3f4, #f8faf9 58%, #e8f1f2); }
+.demo-loading-screen { display: none; }
+html.workspace-demo-loading #auth-screen { display: none; }
+html.workspace-demo-loading #demo-loading-screen { display: grid; }
 .auth-card { width: min(100%, 470px); border: 1px solid var(--line); border-radius: 14px; padding: clamp(24px, 5vw, 42px); background: var(--white); box-shadow: 0 18px 48px -36px rgb(20 46 58 / 30%); }
 .auth-card h1 { margin: 12px 0 8px; font-size: clamp(28px, 5vw, 36px); letter-spacing: -.05em; line-height: 1.12; }
 .auth-card h2 { margin: 12px 0 8px; font-size: 22px; letter-spacing: -.04em; }
@@ -139,6 +142,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .workspace-circuit-heading p:not(.eyebrow) { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .workspace-circuit-status { flex: 0 0 auto; border: 1px solid color-mix(in srgb, #d97706 35%, var(--line)); border-radius: 99px; padding: 6px 9px; background: color-mix(in srgb, #fef3c7 46%, var(--surface)); color: #9a5c05; font-size: 9px; font-weight: 800; }
 .workspace-circuit-status[data-level="clear"] { border-color: color-mix(in srgb, #16a34a 30%, var(--line)); background: color-mix(in srgb, #dcfce7 45%, var(--surface)); color: #16713a; }
+.workspace-circuit-status[data-level="idle"] { border-color: var(--line); background: var(--surface-muted); color: var(--muted); }
 .workspace-circuit-key { position: relative; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 15px; border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent); padding: 0 0 10px; color: var(--muted); font-size: 9px; }
 .workspace-circuit-key > span { display: inline-flex; align-items: center; gap: 5px; }
 .workspace-circuit-key strong { color: var(--ink-subtle); font-size: 8px; }

@@ -13,6 +13,25 @@ const showProcessWorkspaceSource = productScript.match(/async function showProce
 assert.ok(showProcessWorkspaceSource, "product.js should define showProcessWorkspace");
 const removeDeletedProcessSource = productScript.match(/function removeDeletedProcess\(processId\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(removeDeletedProcessSource, "product.js should define removeDeletedProcess");
+const renderWorkspaceCircuitBoardSource = productScript.match(/function renderWorkspaceCircuitBoard\(implementations, activeCount, needsAttention\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(renderWorkspaceCircuitBoardSource, "product.js should define renderWorkspaceCircuitBoard");
+
+function renderWorkspaceCircuitBoard({ implementations = [], activeCount = 0, needsAttention = 0 } = {}) {
+  const elements = {
+    "workspace-signal-path": { innerHTML: "" },
+    "workspace-circuit-status": { textContent: "", dataset: {} },
+    "workspace-circuit-footnote": { textContent: "" }
+  };
+  const context = {
+    document: { getElementById: (id) => elements[id] },
+    escapeHtml: (value) => String(value)
+  };
+  runInNewContext(
+    `${renderWorkspaceCircuitBoardSource}; renderWorkspaceCircuitBoard(implementations, activeCount, needsAttention);`,
+    { ...context, implementations, activeCount, needsAttention }
+  );
+  return elements;
+}
 
 function createWorkspaceLoader() {
   const requests = [];
@@ -38,6 +57,31 @@ function createWorkspaceLoader() {
   runInNewContext(`let workspaceLoadRequestId = 0;\n${loadWorkspaceSource}; globalThis.loadWorkspace = loadWorkspace;`, context);
   return { deletedProcessIds, dirtyScopes, loadWorkspace: context.loadWorkspace, rendered, requests, state };
 }
+
+test("an empty workspace does not show clear checks before work exists", () => {
+  const elements = renderWorkspaceCircuitBoard();
+  const path = elements["workspace-signal-path"].innerHTML;
+
+  assert.equal((path.match(/workspace-signal-step connected/g) || []).length, 0);
+  assert.equal((path.match(/workspace-signal-step idle/g) || []).length, 3);
+  assert.match(path, /no tasks to assign/);
+  assert.match(path, /no customer plans to review/);
+  assert.equal(elements["workspace-circuit-status"].textContent, "No customer plans yet · signal awaiting activity");
+  assert.equal(elements["workspace-circuit-status"].dataset.level, "idle");
+});
+
+test("recorded customer work shows clear indicators when it has no attention flags", () => {
+  const elements = renderWorkspaceCircuitBoard({
+    implementations: [{ total_steps: 2, completed_steps: 1, unowned_steps: 0 }],
+    activeCount: 1
+  });
+  const path = elements["workspace-signal-path"].innerHTML;
+
+  assert.equal((path.match(/workspace-signal-step connected/g) || []).length, 3);
+  assert.match(path, /workspace-signal-step current/);
+  assert.equal(elements["workspace-circuit-status"].textContent, "No tracked flags · signal steady");
+  assert.equal(elements["workspace-circuit-status"].dataset.level, "clear");
+});
 
 test("a late workspace refresh cannot overwrite newer data", async () => {
   const loader = createWorkspaceLoader();
