@@ -15,6 +15,7 @@ const isWorkspaceDemo = Boolean(window.relayWorkspaceDemo);
 let appearanceSaveQueue = Promise.resolve();
 let subscriptionExpiryTimer;
 let processLoadRequestId = 0;
+let processWorkspaceLoadPromise = null;
 let workspaceLoadRequestId = 0;
 const deletedProcessIds = new Set();
 const sampleRescueReleasedValues = new Map();
@@ -506,6 +507,7 @@ function showAuth(message = "") {
   state.onboardingDismissed = false;
   state.preferences = { theme: "light", accent: "blue" };
   applyAppearance();
+  document.documentElement.classList.remove("auth-session-checking");
   authScreen.hidden = false;
   appShell.hidden = true;
   authStatus.textContent = message;
@@ -537,6 +539,7 @@ function scheduleSubscriptionExpiry(expiresAt) {
 }
 
 function showProduct() {
+  document.documentElement.classList.remove("auth-session-checking");
   authScreen.hidden = true;
   appShell.hidden = false;
   state.activeTimeTimer = loadTaskTimer();
@@ -989,16 +992,24 @@ function setView(name) {
 }
 
 async function showProcessWorkspace() {
-  if (!await loadWorkspace()) return false;
   if (!setView("processes")) return false;
-  const process = state.data.processes.find((item) => item.id === state.selectedProcessId)
-    || state.data.processes[0];
-  if (!process) {
-    focusProcessCreation();
-    return true;
-  }
-  await loadProcess(process.id);
-  return true;
+  if (processWorkspaceLoadPromise) return processWorkspaceLoadPromise;
+  processWorkspaceLoadPromise = (async () => {
+    try {
+      if (!await loadWorkspace()) return false;
+      const process = state.data.processes.find((item) => item.id === state.selectedProcessId)
+        || state.data.processes[0];
+      if (!process) {
+        focusProcessCreation();
+        return true;
+      }
+      await loadProcess(process.id);
+      return true;
+    } finally {
+      processWorkspaceLoadPromise = null;
+    }
+  })();
+  return processWorkspaceLoadPromise;
 }
 
 function focusProcessCreation() {
@@ -5110,14 +5121,15 @@ async function initialize() {
     renderHelpMessages();
     return;
   }
-  showAuth();
   if (state.resetToken) {
+    showAuth();
     window.history.replaceState(null, "", window.location.pathname);
     showPasswordResetPanel("password-reset-complete");
     return;
   }
   setAuthMode(state.inviteToken ? "signup" : "login");
   if (window.location.protocol === "file:") {
+    showAuth();
     authStatus.textContent = "This local file cannot connect to Relay. Use Preview Ray demo to show Ray, or open the deployed Relay site to sign in.";
     return;
   }
@@ -5132,6 +5144,7 @@ async function initialize() {
     await loadHelpHistory();
     void syncJustOneCXIdentity(session);
   } catch (error) {
+    showAuth();
     if (error.message.startsWith("Your session expired.")) {
       resetJustOneCXIdentity();
     } else if (error.message !== "Sign in to continue.") {

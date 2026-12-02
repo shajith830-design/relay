@@ -9,8 +9,11 @@
   <meta name="referrer" content="no-referrer">
   <title>Relay | B2B SaaS customer onboarding workspace</title>
   <script>
-    if (new URLSearchParams(window.location.search).get("demo") === "workspace") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("demo") === "workspace") {
       document.documentElement.classList.add("workspace-demo-loading");
+    } else if (params.get("demo") !== "ray" && !params.has("reset") && window.location.protocol !== "file:") {
+      document.documentElement.classList.add("auth-session-checking");
     }
   </script>
   <link rel="stylesheet" href="product.css">
@@ -29,6 +32,13 @@
       <p class="eyebrow">Sample workspace</p>
       <h1>Loading the sample workspace...</h1>
       <p class="muted">Opening the local demo. No sign-in is needed.</p>
+    </section>
+  </main>
+  <main id="session-loading-screen" class="auth-screen session-loading-screen" role="status" aria-live="polite">
+    <section class="auth-card">
+      <p class="eyebrow">Customer implementation workspace</p>
+      <h1>Restoring your workspace...</h1>
+      <p class="muted">Checking your sign-in session.</p>
     </section>
   </main>
   <main id="auth-screen" class="auth-screen">

@@ -7,6 +7,8 @@ const { test } = require("node:test");
 const { runInNewContext } = require("node:vm");
 
 const productScript = readFileSync(path.join(__dirname, "..", "public", "product.js"), "utf8");
+const productHtml = readFileSync(path.join(__dirname, "..", "public", "product.html"), "utf8");
+const productCss = readFileSync(path.join(__dirname, "..", "public", "product.css"), "utf8");
 const loadWorkspaceSource = productScript.match(/async function loadWorkspace\(\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(loadWorkspaceSource, "product.js should define loadWorkspace");
 const showProcessWorkspaceSource = productScript.match(/async function showProcessWorkspace\(\) \{[\s\S]*?\n\}/)?.[0];
@@ -32,6 +34,24 @@ function renderWorkspaceCircuitBoard({ implementations = [], activeCount = 0, ne
   );
   return elements;
 }
+
+test("the login form waits while an existing session is checked", () => {
+  const bootstrap = productHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(bootstrap, "product.html should define its initial loading state");
+  const classes = new Set();
+  const context = {
+    URLSearchParams,
+    window: { location: { search: "", protocol: "https:" } },
+    document: { documentElement: { classList: { add: (value) => classes.add(value) } } }
+  };
+  runInNewContext(bootstrap, context);
+
+  assert.ok(classes.has("auth-session-checking"));
+  assert.match(productHtml, /id="session-loading-screen"[^>]*role="status"/);
+  assert.match(productCss, /html\.auth-session-checking #auth-screen\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(productCss, /html\.auth-session-checking #session-loading-screen\s*\{\s*display:\s*grid;\s*\}/);
+  assert.equal((productScript.match(/classList\.remove\("auth-session-checking"\)/g) || []).length, 2);
+});
 
 function createWorkspaceLoader() {
   const requests = [];
@@ -115,7 +135,7 @@ test("a workspace refresh does not overwrite edits made while it was loading", a
   assert.deepEqual(loader.rendered, []);
 });
 
-test("the process workspace refreshes its map list before opening it", async () => {
+test("the process workspace opens immediately and refreshes its map list", async () => {
   const events = [];
   const state = {
     data: { processes: [{ id: 7 }] },
@@ -138,12 +158,12 @@ test("the process workspace refreshes its map list before opening it", async () 
     loadProcess: async (id) => events.push(`load:${id}`)
   };
   runInNewContext(
-    `${showProcessWorkspaceSource}; globalThis.showProcessWorkspace = showProcessWorkspace;`,
+    `let processWorkspaceLoadPromise = null;\n${showProcessWorkspaceSource}; globalThis.showProcessWorkspace = showProcessWorkspace;`,
     context
   );
 
   assert.equal(await context.showProcessWorkspace(), true);
-  assert.deepEqual(events, ["refresh", "view:processes", "focus-create"]);
+  assert.deepEqual(events, ["view:processes", "refresh", "focus-create"]);
 });
 
 test("reopening the process workspace reloads the selected map details", async () => {
@@ -167,12 +187,47 @@ test("reopening the process workspace reloads the selected map details", async (
     loadProcess: async (id) => events.push(`load:${id}`)
   };
   runInNewContext(
-    `${showProcessWorkspaceSource}; globalThis.showProcessWorkspace = showProcessWorkspace;`,
+    `let processWorkspaceLoadPromise = null;\n${showProcessWorkspaceSource}; globalThis.showProcessWorkspace = showProcessWorkspace;`,
     context
   );
 
   assert.equal(await context.showProcessWorkspace(), true);
-  assert.deepEqual(events, ["refresh", "view:processes", "load:7"]);
+  assert.deepEqual(events, ["view:processes", "refresh", "load:7"]);
+});
+
+test("repeated process-map clicks share the in-flight workspace refresh", async () => {
+  const events = [];
+  let resolveRefresh;
+  const process = { id: 7 };
+  const context = {
+    state: {
+      data: { processes: [process] },
+      selectedProcessId: 7,
+      process
+    },
+    loadWorkspace: () => {
+      events.push("refresh");
+      return new Promise((resolve) => { resolveRefresh = resolve; });
+    },
+    setView: (name) => {
+      events.push(`view:${name}`);
+      return true;
+    },
+    focusProcessCreation: () => events.push("focus-create"),
+    loadProcess: async (id) => events.push(`load:${id}`)
+  };
+  runInNewContext(
+    `let processWorkspaceLoadPromise = null;\n${showProcessWorkspaceSource}; globalThis.showProcessWorkspace = showProcessWorkspace;`,
+    context
+  );
+
+  const firstOpen = context.showProcessWorkspace();
+  const secondOpen = context.showProcessWorkspace();
+  assert.deepEqual(events, ["view:processes", "refresh", "view:processes"]);
+  resolveRefresh(true);
+
+  assert.deepEqual(await Promise.all([firstOpen, secondOpen]), [true, true]);
+  assert.deepEqual(events, ["view:processes", "refresh", "view:processes", "load:7"]);
 });
 
 test("a successful process deletion removes it even if later workspace data is stale", () => {
