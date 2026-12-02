@@ -15,21 +15,20 @@ const showProcessWorkspaceSource = productScript.match(/async function showProce
 assert.ok(showProcessWorkspaceSource, "product.js should define showProcessWorkspace");
 const removeDeletedProcessSource = productScript.match(/function removeDeletedProcess\(processId\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(removeDeletedProcessSource, "product.js should define removeDeletedProcess");
-const renderWorkspaceCircuitBoardSource = productScript.match(/function renderWorkspaceCircuitBoard\(implementations, activeCount, needsAttention\) \{[\s\S]*?\n\}/)?.[0];
-assert.ok(renderWorkspaceCircuitBoardSource, "product.js should define renderWorkspaceCircuitBoard");
+const renderWorkspaceMetricsSource = productScript.match(/function renderWorkspaceMetrics\(implementations, activeCount, needsAttention\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(renderWorkspaceMetricsSource, "product.js should define renderWorkspaceMetrics");
 
-function renderWorkspaceCircuitBoard({ implementations = [], activeCount = 0, needsAttention = 0 } = {}) {
+function renderWorkspaceMetrics({ implementations = [], activeCount = 0, needsAttention = 0 } = {}) {
   const elements = {
-    "workspace-signal-path": { innerHTML: "" },
-    "workspace-circuit-status": { textContent: "", dataset: {} },
-    "workspace-circuit-footnote": { textContent: "" }
+    "workspace-overview-metrics": { innerHTML: "" },
+    "workspace-overview-status": { textContent: "", dataset: {} }
   };
   const context = {
     document: { getElementById: (id) => elements[id] },
     escapeHtml: (value) => String(value)
   };
   runInNewContext(
-    `${renderWorkspaceCircuitBoardSource}; renderWorkspaceCircuitBoard(implementations, activeCount, needsAttention);`,
+    `${renderWorkspaceMetricsSource}; renderWorkspaceMetrics(implementations, activeCount, needsAttention);`,
     { ...context, implementations, activeCount, needsAttention }
   );
   return elements;
@@ -78,33 +77,52 @@ function createWorkspaceLoader() {
   return { deletedProcessIds, dirtyScopes, loadWorkspace: context.loadWorkspace, rendered, requests, state };
 }
 
-test("an empty workspace does not show clear checks before work exists", () => {
-  const elements = renderWorkspaceCircuitBoard();
-  const path = elements["workspace-signal-path"].innerHTML;
+test("the redesigned workspace overview uses neutral values until work exists", () => {
+  const elements = renderWorkspaceMetrics();
+  const metrics = elements["workspace-overview-metrics"].innerHTML;
 
-  assert.equal((path.match(/workspace-signal-step connected/g) || []).length, 0);
-  assert.equal((path.match(/workspace-signal-step idle/g) || []).length, 4);
-  assert.doesNotMatch(path, /workspace-progress-light|0%/);
-  assert.match(path, /<span class="workspace-signal-light" aria-hidden="true">2<\/span>/);
-  assert.match(path, /no tasks to assign/);
-  assert.match(path, /no customer plans to review/);
-  assert.equal(elements["workspace-circuit-status"].textContent, "No customer plans yet · signal awaiting activity");
-  assert.equal(elements["workspace-circuit-status"].dataset.level, "idle");
+  assert.equal((metrics.match(/class="workspace-overview-metric"/g) || []).length, 4);
+  assert.equal((metrics.match(/data-state="idle"/g) || []).length, 4);
+  assert.match(metrics, /<strong>—<\/strong>/);
+  assert.doesNotMatch(metrics, /0%/);
+  assert.match(metrics, /No plans started yet/);
+  assert.match(metrics, /Waiting for the first task/);
+  assert.match(metrics, /No tasks to assign/);
+  assert.match(metrics, /No customer plans to review/);
+  assert.equal(elements["workspace-overview-status"].textContent, "Waiting for your first customer plan");
+  assert.equal(elements["workspace-overview-status"].dataset.level, "idle");
+  assert.match(productHtml, /Operations at a glance/);
+  assert.doesNotMatch(productHtml, /METAPHOR ONLY|Electrical component visual metaphor/);
 });
 
-test("recorded customer work shows clear indicators when it has no attention flags", () => {
-  const elements = renderWorkspaceCircuitBoard({
+test("the workspace overview shows task completion and clear status from recorded work", () => {
+  const elements = renderWorkspaceMetrics({
     implementations: [{ total_steps: 2, completed_steps: 1, unowned_steps: 0 }],
     activeCount: 1
   });
-  const path = elements["workspace-signal-path"].innerHTML;
+  const metrics = elements["workspace-overview-metrics"].innerHTML;
 
-  assert.equal((path.match(/workspace-signal-step connected/g) || []).length, 3);
-  assert.match(path, /workspace-progress-light/);
-  assert.match(path, />50%<\/span>/);
-  assert.match(path, /workspace-signal-step current/);
-  assert.equal(elements["workspace-circuit-status"].textContent, "No tracked flags · signal steady");
-  assert.equal(elements["workspace-circuit-status"].dataset.level, "clear");
+  assert.match(metrics, /data-workspace-filter="all"/);
+  assert.match(metrics, /data-state="current"/);
+  assert.match(metrics, /50% of tasks complete/);
+  assert.match(metrics, /style="width: 50%"/);
+  assert.match(metrics, /data-state="clear"/);
+  assert.equal(elements["workspace-overview-status"].textContent, "Workspace on track");
+  assert.equal(elements["workspace-overview-status"].dataset.level, "clear");
+});
+
+test("workspace metrics flag attention and preserve implementation filters", () => {
+  const elements = renderWorkspaceMetrics({
+    implementations: [{ total_steps: 3, completed_steps: 1, unowned_steps: 2 }],
+    activeCount: 1,
+    needsAttention: 1
+  });
+  const metrics = elements["workspace-overview-metrics"].innerHTML;
+
+  assert.match(metrics, /data-workspace-filter="unassigned" data-state="attention"/);
+  assert.match(metrics, /data-workspace-filter="yes" data-state="attention"/);
+  assert.equal(elements["workspace-overview-status"].textContent, "1 implementation needs review");
+  assert.equal(elements["workspace-overview-status"].dataset.level, "attention");
 });
 
 test("a late workspace refresh cannot overwrite newer data", async () => {

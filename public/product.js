@@ -1120,7 +1120,7 @@ function renderOverview() {
   const needsAttention = implementations.filter((item) => item.missing_inputs > 0 || item.unowned_steps > 0
     || item.overdue_steps > 0 || item.quiet_customer || (features.blockers && item.blocked_steps > 0)
     || (features.dependencies && item.waiting_steps > 0)).length;
-  renderWorkspaceCircuitBoard(implementations, activeCount, needsAttention);
+  renderWorkspaceMetrics(implementations, activeCount, needsAttention);
   renderImplementationWorkQueue();
   document.getElementById("overview-metrics").innerHTML = [
     ["Active implementations", activeCount, "Customer journeys in progress"],
@@ -1148,9 +1148,9 @@ function renderOverview() {
   applyPlanGates();
 }
 
-function renderWorkspaceCircuitBoard(implementations, activeCount, needsAttention) {
-  const path = document.getElementById("workspace-signal-path");
-  if (!path) return;
+function renderWorkspaceMetrics(implementations, activeCount, needsAttention) {
+  const metricsElement = document.getElementById("workspace-overview-metrics");
+  if (!metricsElement) return;
   const totals = implementations.reduce((summary, item) => ({
     tasks: summary.tasks + (Number(item.total_steps) || 0),
     done: summary.done + (Number(item.completed_steps) || 0),
@@ -1159,33 +1159,62 @@ function renderWorkspaceCircuitBoard(implementations, activeCount, needsAttentio
   const hasCustomerPlans = activeCount > 0 || implementations.length > 0;
   const hasRecordedTasks = totals.tasks > 0;
   const taskPercent = totals.tasks ? Math.round((totals.done / totals.tasks) * 100) : 0;
-  const unassignedDetail = !hasRecordedTasks ? "no tasks to assign"
-    : totals.unassigned === 1 ? "task needs an owner" : "tasks need an owner";
-  const attentionDetail = needsAttention
-    ? needsAttention === 1 ? "implementation flagged" : "implementations flagged"
-    : hasCustomerPlans ? "no implementations flagged" : "no customer plans to review";
-  const checkpoints = [
-    { label: "Customer plans", value: String(activeCount), detail: "active in this workspace", filter: "all", state: hasCustomerPlans ? "connected" : "idle" },
-    { label: "Task progress", value: totals.tasks ? `${totals.done}/${totals.tasks}` : "—", detail: totals.tasks ? "tasks complete" : "no tasks recorded yet", filter: "all", state: !hasRecordedTasks ? "idle" : totals.done === totals.tasks ? "connected" : "current", progress: hasRecordedTasks ? taskPercent : null },
-    { label: "Unassigned", value: String(totals.unassigned), detail: unassignedDetail, filter: "unassigned", state: totals.unassigned ? "attention" : hasRecordedTasks ? "connected" : "idle" },
-    { label: "Needs attention", value: String(needsAttention), detail: attentionDetail, filter: "yes", state: needsAttention ? "attention" : hasCustomerPlans ? "connected" : "idle" }
+  const metrics = [
+    {
+      label: "Customer plans",
+      value: String(activeCount),
+      detail: activeCount === 1 ? "active implementation" : "active implementations",
+      note: hasCustomerPlans ? "Current customer work" : "No plans started yet",
+      filter: "all",
+      state: hasCustomerPlans ? "current" : "idle"
+    },
+    {
+      label: "Task progress",
+      value: hasRecordedTasks ? `${totals.done}/${totals.tasks}` : "—",
+      detail: hasRecordedTasks ? `${taskPercent}% of tasks complete` : "No tasks recorded yet",
+      note: hasRecordedTasks ? (taskPercent === 100 ? "All tasks complete" : "Completion across active plans") : "Waiting for the first task",
+      filter: "all",
+      state: !hasRecordedTasks ? "idle" : taskPercent === 100 ? "clear" : "current",
+      progress: hasRecordedTasks ? taskPercent : null
+    },
+    {
+      label: "Unassigned tasks",
+      value: String(totals.unassigned),
+      detail: totals.unassigned
+        ? `${totals.unassigned === 1 ? "task needs" : "tasks need"} an owner`
+        : hasRecordedTasks ? "Every task has an owner" : "No tasks to assign",
+      note: totals.unassigned ? "Assignment needed" : hasRecordedTasks ? "Ownership is covered" : "No task data yet",
+      filter: "unassigned",
+      state: totals.unassigned ? "attention" : hasRecordedTasks ? "clear" : "idle"
+    },
+    {
+      label: "Needs attention",
+      value: String(needsAttention),
+      detail: needsAttention
+        ? `${needsAttention === 1 ? "implementation needs" : "implementations need"} review`
+        : hasCustomerPlans ? "No flagged implementations" : "No customer plans to review",
+      note: needsAttention ? "Review recommended" : hasCustomerPlans ? "Nothing flagged" : "No activity yet",
+      filter: "yes",
+      state: needsAttention ? "attention" : hasCustomerPlans ? "clear" : "idle"
+    }
   ];
-  path.innerHTML = checkpoints.map((checkpoint, index) => `<li class="workspace-signal-step ${checkpoint.state}">
-    <button type="button" data-circuit-filter="${checkpoint.filter}" aria-label="Open implementations: ${escapeHtml(checkpoint.label)}, ${escapeHtml(checkpoint.value)} ${escapeHtml(checkpoint.detail)}">
-      ${index === 1 && checkpoint.progress !== null
-        ? '<span class="workspace-signal-light workspace-progress-light" aria-hidden="true"><svg viewBox="0 0 40 40"><circle class="workspace-progress-track" cx="20" cy="20" r="16"></circle><circle class="workspace-progress-value" cx="20" cy="20" r="16" style="stroke-dashoffset: ' + (100 - checkpoint.progress) + ';"></circle></svg><span>' + checkpoint.progress + '%</span></span>'
-        : '<span class="workspace-signal-light" aria-hidden="true">' + (checkpoint.state === "connected" ? "✓" : checkpoint.state === "attention" ? "!" : index + 1) + '</span>'}
-      <span class="workspace-signal-copy"><strong>${escapeHtml(checkpoint.value)}</strong><span>${escapeHtml(checkpoint.label)}</span><small>${escapeHtml(checkpoint.detail)}</small></span>
-      <span class="workspace-signal-open" aria-hidden="true">↗</span>
-    </button>
-  </li>`).join("");
-  const status = document.getElementById("workspace-circuit-status");
+  metricsElement.innerHTML = metrics.map((metric) => `<button class="workspace-overview-metric" type="button" data-workspace-filter="${metric.filter}" data-state="${metric.state}" aria-label="View implementations for ${escapeHtml(metric.label)}: ${escapeHtml(metric.value)}, ${escapeHtml(metric.detail)}">
+    <span class="workspace-overview-metric-heading">
+      <span class="workspace-overview-metric-label">${escapeHtml(metric.label)}</span>
+      <span class="workspace-overview-metric-arrow" aria-hidden="true">↗</span>
+    </span>
+    <span class="workspace-overview-metric-reading">
+      <strong>${escapeHtml(metric.value)}</strong>
+      <span>${escapeHtml(metric.detail)}</span>
+    </span>
+    ${metric.progress === undefined || metric.progress === null ? "" : `<span class="workspace-overview-progress" aria-hidden="true"><span style="width: ${metric.progress}%"></span></span>`}
+    <span class="workspace-overview-metric-note"><span class="workspace-overview-dot" aria-hidden="true"></span>${escapeHtml(metric.note)}</span>
+  </button>`).join("");
+  const status = document.getElementById("workspace-overview-status");
   status.textContent = needsAttention
-    ? `${needsAttention} ${needsAttention === 1 ? "implementation" : "implementations"} flagged · check the connection`
-    : hasCustomerPlans ? "No tracked flags · signal steady" : "No customer plans yet · signal awaiting activity";
+    ? `${needsAttention} ${needsAttention === 1 ? "implementation needs" : "implementations need"} review`
+    : hasCustomerPlans ? "Workspace on track" : "Waiting for your first customer plan";
   status.dataset.level = needsAttention ? "attention" : hasCustomerPlans ? "clear" : "idle";
-  document.getElementById("workspace-circuit-footnote").textContent =
-    "Click a stage to open the matching implementation list.";
 }
 
 function renderImplementationWorkQueue() {
@@ -3608,11 +3637,11 @@ function clearImplementationFilters() {
   renderImplementations();
 }
 
-document.getElementById("workspace-signal-path").addEventListener("click", (event) => {
-  const checkpoint = event.target.closest("[data-circuit-filter]");
+document.getElementById("workspace-overview-metrics").addEventListener("click", (event) => {
+  const checkpoint = event.target.closest("[data-workspace-filter]");
   if (!checkpoint || !setView("implementations")) return;
   clearImplementationFilters();
-  const filter = checkpoint.dataset.circuitFilter;
+  const filter = checkpoint.dataset.workspaceFilter;
   if (filter !== "all") {
     state.implementationFilters.attention = filter;
     document.getElementById("implementation-attention-filter").value = filter;
