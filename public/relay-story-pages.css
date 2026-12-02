@@ -59,7 +59,19 @@
 @media (max-width: 520px) { .story-hero { min-height: 600px; } .story-hero-copy h1 { font-size: clamp(36px, 10vw, 48px); } .story-hero-art img { object-position: 67% center; } .story-hero-art::before { background: linear-gradient(90deg, rgb(250 249 255 / 97%), rgb(250 249 255 / 87%) 65%, rgb(250 249 255 / 52%)), linear-gradient(0deg, rgb(244 249 248 / 40%), transparent 60%); } }
 @media (prefers-reduced-motion: reduce) { .story-hero-art img { animation: none; } .page-about .home-benefit-card, .page-solutions .solution-snag, .page-solutions .solution-component-card { transition: none !important; } .motion-ready .story-hero-copy > .motion-reveal { opacity: 1; transform: none; } }
 
-.pricing-page .pricing-story-hero { background: linear-gradient(120deg, #f8f6ff 0%, #fff 57%, #f0faf7 100%); }
+.pricing-page .pricing-story-hero {
+  isolation: isolate;
+  background:
+    linear-gradient(90deg, rgb(248 246 255 / 98%) 0%, rgb(255 255 255 / 96%) 48%, rgb(255 255 255 / 88%) 72%, rgb(240 250 247 / 50%) 100%),
+    url("assets/relay-about-story.svg") center right / cover no-repeat;
+}
+@media (max-width: 760px) {
+  .pricing-page .pricing-story-hero {
+    background:
+      linear-gradient(90deg, rgb(248 246 255 / 96%), rgb(248 246 255 / 84%)),
+      url("assets/relay-about-story.svg") 66% center / cover no-repeat;
+  }
+}
 .foot { position: relative; overflow: hidden; min-height: 0; padding: 27px 0; background: linear-gradient(105deg, #152c42, #203951 65%, #243d50); }
 .foot .brand-relay { color: #fff; }
 .foot .brand-automation { color: #c1d5e3; }

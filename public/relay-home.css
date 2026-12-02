@@ -3,7 +3,8 @@
   padding-block: clamp(56px, 8vw, 104px);
   background:
     radial-gradient(ellipse at 82% 32%, rgb(191 224 255 / 54%), transparent 35%),
-    linear-gradient(120deg, #f3f8ff 0%, #fff 54%, #f0f8ff 100%);
+    linear-gradient(90deg, rgb(243 248 255 / 96%) 0%, rgb(255 255 255 / 91%) 38%, rgb(255 255 255 / 74%) 66%, rgb(240 248 255 / 54%) 100%),
+    url("assets/relay-home-story.svg") center right / cover no-repeat;
 }
 
 .home-page .home-hero::after {
@@ -329,7 +330,12 @@
 }
 
 @media (max-width: 760px) {
-  .home-page .home-hero { padding-block: 48px; }
+  .home-page .home-hero {
+    padding-block: 48px;
+    background:
+      linear-gradient(90deg, rgb(247 249 255 / 95%), rgb(247 249 255 / 82%)),
+      url("assets/relay-home-story.svg") 66% center / cover no-repeat;
+  }
   .home-hero-grid { grid-template-columns: 1fr; }
   .home-hero-copy { max-width: 680px; }
   .home-circuit-preview { width: min(100%, 680px); margin-inline: auto; }
