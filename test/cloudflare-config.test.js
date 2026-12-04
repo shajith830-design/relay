@@ -37,6 +37,7 @@ test("Cloudflare configuration routes production and backend requests through Re
   assert.match(worker, /023_crm_import_review_drafts\.sql/);
   assert.match(worker, /024_customer_confidence_pulses\.sql/);
   assert.match(worker, /025_explainable_delay_economics\.sql/);
+  assert.match(worker, /026_phase5_playbook_learning\.sql/);
   assert.match(worker, /"CRM_IMPORT_REVIEW_WORKSPACE_IDS"/);
   assert.match(worker, /"SALESFORCE_CLIENT_SECRET"/);
   assert.match(worker, /salesforceImportsCreated/);

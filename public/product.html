@@ -21,10 +21,11 @@
   <script src="implementation-governance.js" defer></script>
   <script src="financial-operations.js" defer></script>
   <script src="operations-report.js?v=phase3" defer></script>
-  <script src="product-demo.js?v=phase4" defer></script>
+  <script src="playbook-learning.js?v=phase5" defer></script>
+  <script src="product-demo.js?v=phase5" defer></script>
   <script src="relay-help.js" defer></script>
   <script src="relay-justonecx.js" defer></script>
-  <script src="product.js?v=phase4.1" defer></script>
+  <script src="product.js?v=phase5" defer></script>
 </head>
 <body class="product-page">
   <main id="demo-loading-screen" class="auth-screen demo-loading-screen" role="status" aria-live="polite">
@@ -448,6 +449,18 @@
 
       <section class="view" id="view-templates" data-role-capability="administerWorkspace">
         <div class="section-intro"><h2>Reuse a process that works</h2><p>A template is a snapshot of a checked process. Growth and Custom plans also keep revision history and let you restore an earlier version.</p></div>
+        <section class="panel" id="playbook-learning-panel" data-growth-only="templateHistory" aria-labelledby="playbook-learning-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="playbook-learning-title">Playbook evidence</h2>
+              <p>Read-only recommendations require at least five completed implementations created on or after the current template revision was last updated. Relay uses recorded stage changes, categorized waits, task rework, and active voluntary support pulses; it never scores customers or edits templates.</p>
+            </div>
+          </div>
+          <div id="playbook-learning-report" class="list-stack" role="status" aria-live="polite">
+            <p class="muted">Choose “Review playbook evidence” on a template to see its evidence.</p>
+          </div>
+          <p class="muted">A recommendation is a review prompt, not an approved change. A workspace admin must edit and check the process, then explicitly refresh the template. Template revision history provides a restore path.</p>
+        </section>
         <div class="panel" data-role-capability="administerWorkspace">
           <div class="panel-heading"><div><h2>Reusable templates</h2><p>Save a tested workflow and use it to start consistent customer implementations.</p></div></div>
           <div id="template-list" class="card-grid"></div>

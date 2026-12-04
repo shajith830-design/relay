@@ -2403,6 +2403,9 @@ function renderTemplates() {
             <button class="button secondary" type="submit">Save name</button>
           </form>
           <button class="text-button" type="button" data-refresh-template="${template.id}">Refresh from tested process</button>
+          ${state.data.plan?.features.templateHistory
+            ? `<button class="text-button" type="button" data-review-playbook-evidence="${template.id}">Review playbook evidence</button>`
+            : ""}
           <details data-template-history="${template.id}" data-growth-only="templateHistory">
             <summary>Version history</summary>
             <button class="text-button" type="button" data-load-template-versions="${template.id}">Load versions</button>
@@ -2414,6 +2417,45 @@ function renderTemplates() {
       </details>
     </article>`;
   }).join("");
+}
+
+function renderPlaybookEvidence(result) {
+  const reportElement = document.getElementById("playbook-learning-report");
+  if (!reportElement) return;
+  const report = result.report;
+  if (!report || report.status === "insufficient_evidence") {
+    reportElement.innerHTML = `<p class="empty-state"><strong>Not enough comparable history yet</strong>
+      <span>${Number(report?.comparableCount || 0)} of ${Number(report?.minimumSampleSize || 5)} completed implementations qualify for this template revision. No recommendation will be made from a small sample.</span></p>`;
+    return;
+  }
+  const metricRows = [
+    ...(report.stageTiming || []).map((item) =>
+      `<li>${escapeHtml(item.label)}: median ${Number(item.medianDays).toFixed(1)} days across ${Number(item.implementationCount)} implementations.</li>`),
+    ...(report.waitingReasons || []).map((item) =>
+      `<li>${escapeHtml(item.label)}: ${Number(item.implementationCount)} implementations, ${Number(item.waitCount)} recorded waits; median ${Number(item.medianDays).toFixed(1)} days.</li>`),
+    ...(report.rework || []).map((item) =>
+      `<li>${escapeHtml(item.label)}: tasks reopened in ${Number(item.implementationCount)} implementations.</li>`)
+  ];
+  const pulseCounts = report.customerSupport?.counts || {};
+  const pulseSummary = Number(report.customerSupport?.responseCount || 0)
+    ? `<li>Voluntary customer pulses: ${Number(pulseCounts.on_track || 0)} on track, ${Number(pulseCounts.some_concerns || 0)} with concerns, ${Number(pulseCounts.unsure || 0)} unsure, ${Number(pulseCounts.need_support || 0)} requested support. These are not a customer score.</li>`
+    : "";
+  const recommendations = (report.recommendations || []).length
+    ? `<h3>Review prompts</h3><div class="list-stack">${report.recommendations.map((item) => `
+        <article class="list-row">
+          <div><strong>${escapeHtml(item.title)}</strong>
+            <p>${escapeHtml(item.explanation)}</p>
+            <small>Evidence: ${escapeHtml(item.evidence)}</small>
+            <small>Human review required. No template was changed.</small>
+          </div>
+        </article>`).join("")}</div>`
+    : `<p class="muted">No repeated pattern met the conservative review threshold. No template change is suggested.</p>`;
+  reportElement.innerHTML = `
+    <p class="muted">Evidence covers ${Number(report.comparableCount)} completed implementations using revision ${Number(report.revision)}, from ${escapeHtml(report.comparableSince || "the current revision")} onward.</p>
+    ${metricRows.length || pulseSummary
+      ? `<h3>Recorded evidence</h3><ul>${metricRows.join("")}${pulseSummary}</ul>`
+      : `<p class="muted">No stage, wait, rework, or voluntary support signals were recorded for this cohort.</p>`}
+    ${recommendations}`;
 }
 
 function clearSuggestedCustomerContact() {
@@ -3106,6 +3148,18 @@ async function openImplementation(implementationId) {
             <label class="check-field" data-growth-only="blockers"><input data-task-blocked="${step.id}" type="checkbox" ${step.is_blocked ? "checked" : ""}> Blocked</label>
             <label data-growth-only="blockers">Blocker reason<textarea data-task-reason="${step.id}" maxlength="500">${escapeHtml(step.blocker_reason)}</textarea></label>
             <label data-growth-only="blockers">Next action<textarea data-task-action="${step.id}" maxlength="500">${escapeHtml(step.blocker_next_action)}</textarea></label>
+            ${state.data.plan?.features.templateHistory ? `<label data-growth-only="templateHistory">Waiting reason category
+              <select data-task-blocker-category="${step.id}">
+                <option value="" ${step.blocker_category ? "" : "selected"}>Not classified</option>
+                <option value="customer_input" ${step.blocker_category === "customer_input" ? "selected" : ""}>Customer input</option>
+                <option value="external_approval" ${step.blocker_category === "external_approval" ? "selected" : ""}>External approval</option>
+                <option value="access_or_data" ${step.blocker_category === "access_or_data" ? "selected" : ""}>Access or data</option>
+                <option value="internal_handoff" ${step.blocker_category === "internal_handoff" ? "selected" : ""}>Internal handoff</option>
+                <option value="technical_dependency" ${step.blocker_category === "technical_dependency" ? "selected" : ""}>Technical dependency</option>
+                <option value="other" ${step.blocker_category === "other" ? "selected" : ""}>Other</option>
+              </select>
+              <small>Optional and structured; learning evidence does not copy free-text blocker details.</small>
+            </label>` : ""}
             ${state.data.plan?.features.csvSchemaValidation ? `<label data-plan-feature="csvSchemaValidation" data-role-capability="administerWorkspace">
               CSV validation schema (JSON)
               <textarea data-task-csv-schema="${step.id}" maxlength="16000" spellcheck="false">${escapeHtml(JSON.stringify(step.csv_schema_json || [], null, 2))}</textarea>
@@ -4438,6 +4492,18 @@ document.getElementById("template-list").addEventListener("submit", async (event
 });
 
 document.getElementById("template-list").addEventListener("click", async (event) => {
+  const evidenceButton = event.target.closest("[data-review-playbook-evidence]");
+  if (evidenceButton) {
+    const reportElement = document.getElementById("playbook-learning-report");
+    reportElement.textContent = "Checking completed implementations and available evidence...";
+    try {
+      const result = await api(`/api/product/templates/${evidenceButton.dataset.reviewPlaybookEvidence}/playbook-evidence`);
+      renderPlaybookEvidence(result);
+    } catch (error) {
+      reportElement.textContent = `Could not load playbook evidence: ${error.message}`;
+    }
+    return;
+  }
   const startButton = event.target.closest("[data-start-template]");
   if (startButton) {
     if (!setView("implementations")) return;
@@ -4897,6 +4963,9 @@ document.getElementById("implementation-step-list").addEventListener("click", as
       taskUpdate.isBlocked = root.querySelector(`[data-task-blocked="${stepId}"]`).checked;
       taskUpdate.blockerReason = root.querySelector(`[data-task-reason="${stepId}"]`).value;
       taskUpdate.blockerNextAction = root.querySelector(`[data-task-action="${stepId}"]`).value;
+      if (state.data.plan?.features.templateHistory) {
+        taskUpdate.blockerCategory = root.querySelector(`[data-task-blocker-category="${stepId}"]`).value;
+      }
     }
     if (state.data.plan?.features.csvSchemaValidation && state.data.capabilities?.administerWorkspace) {
       try {

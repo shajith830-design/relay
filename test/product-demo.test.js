@@ -9,6 +9,7 @@ const { calculateDelayEstimate, estimateEarlierTiming } = require("../public/rel
 
 const governanceSource = readFileSync(path.join(__dirname, "..", "public", "implementation-governance.js"), "utf8");
 const financialOperationsSource = readFileSync(path.join(__dirname, "..", "public", "financial-operations.js"), "utf8");
+const playbookLearningSource = readFileSync(path.join(__dirname, "..", "public", "playbook-learning.js"), "utf8");
 const adapterSource = readFileSync(path.join(__dirname, "..", "public", "product-demo.js"), "utf8");
 const productRoutesSource = readFileSync(path.join(__dirname, "..", "product-routes.js"), "utf8");
 const customerScriptSource = readFileSync(path.join(__dirname, "..", "public", "customer.js"), "utf8");
@@ -48,6 +49,7 @@ function makeDemoAdapter(storage = new Map(), {
   };
   runInNewContext(governanceSource, { window });
   runInNewContext(financialOperationsSource, { window });
+  runInNewContext(playbookLearningSource, { window });
   runInNewContext(adapterSource, { window, URLSearchParams, URL });
   return { adapter: window.relayWorkspaceDemo, storage };
 }

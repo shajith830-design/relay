@@ -1184,6 +1184,14 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(commonStartSuggestion.response.status, 200);
   assert.equal(commonStartSuggestion.data.recommendation.source, "workspace_usage");
   assert.equal(commonStartSuggestion.data.recommendation.usageCount, 1);
+  const playbookEvidence = await request(
+    `/api/product/templates/${templateId}/playbook-evidence`,
+    { cookie: ownerCookie }
+  );
+  assert.equal(playbookEvidence.response.status, 200, JSON.stringify(playbookEvidence.data));
+  assert.equal(playbookEvidence.data.report.status, "insufficient_evidence");
+  assert.equal(playbookEvidence.data.report.comparableCount, 0);
+  assert.equal(playbookEvidence.data.report.templateChanged, false);
   await testQuery(`
     UPDATE product_implementations
     SET customer_owner_name = '', customer_owner_email = ''
@@ -1667,10 +1675,19 @@ test("Relay product supports the six connected jobs with workspace isolation", {
     body: {
       isBlocked: true,
       blockerReason: "Waiting on customer confirmation.",
-      blockerNextAction: "Contact the customer administrator."
+      blockerNextAction: "Contact the customer administrator.",
+      blockerCategory: "customer_input"
     }
   });
   assert.equal(markBlocked.response.status, 200);
+  const categorizedWaitSignal = await testQuery(`
+    SELECT diff_json ->> 'blockerCategory' AS blocker_category
+    FROM audit_logs
+    WHERE implementation_id = $1 AND action = 'task.playbook_signal_updated'
+      AND diff_json ->> 'taskId' = $2
+    ORDER BY id DESC LIMIT 1
+  `, [implementationId, String(secondTaskId)]);
+  assert.equal(categorizedWaitSignal.rows[0].blocker_category, "customer_input");
   const blockedWorkspace = await request("/api/product/workspace", { cookie: ownerCookie });
   const implementationSummary = blockedWorkspace.data.implementations.find((item) => item.id === implementationId);
   assert.equal(implementationSummary.total_steps, 2);

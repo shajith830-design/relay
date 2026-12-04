@@ -146,6 +146,7 @@
           is_blocked: isBlocker,
           blocker_reason: isBlocker ? step.blocker_reason : "",
           blocker_next_action: isBlocker ? step.blocker_next_action : "",
+          blocker_category: isBlocker ? step.blocker_category || "" : "",
           waiting_on: isBlocker ? "Vikram Shah · Customer IT" : index === 12 ? "Verify merchant DNS record" : "",
           ...(index ? { dependsOn: [9040 + index] } : {}),
           ...(index < 11 ? { last_completed_at: dateOffset(-Math.max(1, 11 - index)) } : {})
@@ -385,6 +386,7 @@
         is_blocked: Boolean(step.is_blocked),
         blocker_reason: step.blocker_reason || "",
         blocker_next_action: step.blocker_next_action || "",
+        blocker_category: step.blocker_category || "",
         waiting_on: step.waiting_on || "",
         responsible_party: step.responsible_party || "relay",
         assignee_user_id: step.assignee_user_id || null,
@@ -1174,6 +1176,25 @@
       data.templates.unshift(template);
       return Promise.resolve({ template: clone(template) });
     }
+    if ((match = path.match(/^\/api\/product\/templates\/(\d+)\/playbook-evidence$/)) && method === "GET") {
+      const template = findTemplate(match[1]);
+      if (!template) return Promise.reject(new Error("Template not found."));
+      const cohort = data.implementations.filter((implementation) =>
+        Number(implementation.template_id) === Number(template.id)
+        && implementation.stage_gate_status === "complete"
+        && Date.parse(implementation.created_at) >= Date.parse(template.updated_at)
+        && implementation.steps.length > 0
+        && implementation.steps.every((step) => step.status === "done")
+      ).map((implementation) => ({ id: implementation.id, createdAt: implementation.created_at }));
+      const report = window.RelayPlaybookLearning.buildPlaybookLearningReport({
+        templateId: template.id,
+        revision: template.revision,
+        comparableSince: template.updated_at,
+        cohort,
+        taskEvents: data.playbookTaskEvents || []
+      });
+      return Promise.resolve({ report, templateName: template.name });
+    }
     if ((match = path.match(/^\/api\/product\/templates\/(\d+)\/versions$/)) && method === "GET") {
       const template = findTemplate(match[1]);
       if (!template) return Promise.reject(new Error("Template not found."));
@@ -1908,6 +1929,16 @@
       const isBlocked = body.isBlocked === undefined ? Boolean(step.is_blocked) : body.isBlocked;
       const blockerReason = body.blockerReason === undefined ? step.blocker_reason : body.blockerReason;
       const blockerNextAction = body.blockerNextAction === undefined ? step.blocker_next_action : body.blockerNextAction;
+      const blockerCategory = body.blockerCategory === undefined
+        ? step.blocker_category || "" : body.blockerCategory;
+      if (typeof blockerCategory !== "string"
+        || (blockerCategory && !Object.hasOwn(window.RelayPlaybookLearning.WAIT_CATEGORY_LABELS, blockerCategory))) {
+        return Promise.reject(new Error("Choose a supported waiting reason category."));
+      }
+      const previousStatus = step.status;
+      const previousBlocked = Boolean(step.is_blocked);
+      const previousBlockerCategory = step.blocker_category || "";
+      const nextBlockerCategory = isBlocked ? blockerCategory : "";
       if (status === "done" && step.waiting_on) return Promise.reject(new Error(`Complete prerequisite “${step.waiting_on}” before marking this task done.`));
       Object.assign(step, {
         status, owner, assignee_user_id: assigneeUserId,
@@ -1917,8 +1948,24 @@
         is_blocked: isBlocked,
         blocker_reason: isBlocked ? blockerReason : "",
         blocker_next_action: isBlocked ? blockerNextAction : "",
+        blocker_category: nextBlockerCategory,
         updated_at: new Date().toISOString()
       });
+      if (previousStatus !== status || previousBlocked !== isBlocked
+        || previousBlockerCategory !== nextBlockerCategory) {
+        data.playbookTaskEvents ||= [];
+        data.playbookTaskEvents.push({
+          implementationId: implementation.id,
+          taskId: step.id,
+          statusBefore: previousStatus,
+          status,
+          blockedBefore: previousBlocked,
+          isBlocked,
+          blockerCategory: nextBlockerCategory,
+          stage: step.stage,
+          at: step.updated_at
+        });
+      }
       updateWaitingTasks(implementation);
       return Promise.resolve({ success: true });
     }

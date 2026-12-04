@@ -25,6 +25,7 @@ import phaseSevenConnectedWorkflowsMigration from "./migrations/022_phase7_conne
 import crmImportReviewDraftsMigration from "./migrations/023_crm_import_review_drafts.sql";
 import customerConfidencePulsesMigration from "./migrations/024_customer_confidence_pulses.sql";
 import explainableDelayEconomicsMigration from "./migrations/025_explainable_delay_economics.sql";
+import phaseFivePlaybookLearningMigration from "./migrations/026_phase5_playbook_learning.sql";
 
 const backendPaths = [
   "/api",
@@ -92,7 +93,8 @@ async function getBackendHandler(env) {
     "022_phase7_connected_workflows.sql": phaseSevenConnectedWorkflowsMigration,
     "023_crm_import_review_drafts.sql": crmImportReviewDraftsMigration,
     "024_customer_confidence_pulses.sql": customerConfidencePulsesMigration,
-    "025_explainable_delay_economics.sql": explainableDelayEconomicsMigration
+    "025_explainable_delay_economics.sql": explainableDelayEconomicsMigration,
+    "026_phase5_playbook_learning.sql": phaseFivePlaybookLearningMigration
   };
 
   handlerPromise ??= (async () => {

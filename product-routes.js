@@ -30,6 +30,10 @@ const {
 } = require("./implementation-scheduling");
 const { assessLaunchReadiness } = require("./public/implementation-governance");
 const {
+  buildPlaybookLearningReport,
+  WAIT_CATEGORY_LABELS
+} = require("./public/playbook-learning");
+const {
   APPROVAL_STAGE_GATES,
   STAGE_GATE_ORDER,
   stagesRequiringApprovalBeforeMove
@@ -1906,7 +1910,9 @@ function installProductRoutes(app, db, isProduction) {
   }) {
     return database.transaction(async () => {
       const task = await database.prepare(`
-        SELECT step.status, step.is_blocked, step.title, implementation.customer_name,
+        SELECT step.status, step.is_blocked, step.title, step.stage, step.responsible_party,
+          step.blocker_category, implementation.customer_name,
+          implementation.stage_gate_status AS implementation_stage_gate_status,
           implementation.archived_at
         FROM product_implementation_steps step
         JOIN product_implementations implementation ON implementation.id = step.implementation_id
@@ -1962,6 +1968,13 @@ function installProductRoutes(app, db, isProduction) {
           taskTitle: task.title,
           before: beforeStatus,
           after: requestedStatus,
+          statusBefore: beforeStatus,
+          statusAfter: requestedStatus,
+          blockedBefore: Boolean(task.is_blocked),
+          blockedAfter: Boolean(task.is_blocked),
+          blockerCategory: task.blocker_category || "",
+          stage: task.implementation_stage_gate_status,
+          responsibleParty: task.responsible_party,
           explicitUserInstruction: true
         }
       });
@@ -5781,6 +5794,117 @@ function installProductRoutes(app, db, isProduction) {
     return res.status(201).json({ template });
   });
 
+  app.get("/api/product/templates/:templateId/playbook-evidence", requireSession, async (req, res) => {
+    if (!req.product.capabilities.administerWorkspace) {
+      return sendError(res, 403, "Only a workspace admin can review playbook evidence.");
+    }
+    if (!requirePlanFeature(req, res, "templateHistory", "Reversible playbook recommendations")) return;
+    const templateId = validId(req.params.templateId);
+    if (!templateId) return sendError(res, 400, "Invalid template.");
+    const template = await database.prepare(`
+      SELECT id, name, revision, updated_at
+      FROM product_templates
+      WHERE id = $1 AND workspace_id = $2
+    `).get(templateId, req.product.workspaceId);
+    if (!template) return sendError(res, 404, "Template not found.");
+
+    const cohort = await database.prepare(`
+      SELECT implementation.id, implementation.created_at
+      FROM product_implementations implementation
+      WHERE implementation.workspace_id = $1
+        AND implementation.template_id = $2
+        AND implementation.created_at >= $3
+        AND implementation.stage_gate_status = 'complete'
+        AND EXISTS (
+          SELECT 1 FROM product_implementation_steps step
+          WHERE step.implementation_id = implementation.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM product_implementation_steps step
+          WHERE step.implementation_id = implementation.id AND step.status != 'done'
+        )
+      ORDER BY implementation.created_at
+    `).all(req.product.workspaceId, templateId, template.updated_at);
+    const implementationIds = cohort.map((item) => item.id);
+    if (!implementationIds.length) {
+      return res.json({
+        report: buildPlaybookLearningReport({
+          templateId: template.id,
+          revision: template.revision,
+          comparableSince: template.updated_at,
+          cohort: []
+        }),
+        templateName: template.name
+      });
+    }
+
+    const [auditRows, pulseRows] = await Promise.all([
+      database.prepare(`
+        SELECT implementation_id, action, diff_json, "timestamp"
+        FROM audit_logs
+        WHERE workspace_id = $1
+          AND implementation_id = ANY($2::integer[])
+          AND action IN (
+            'implementation.scope_stage_gate_updated',
+            'task.playbook_signal_updated',
+            'ray.task_status_updated'
+          )
+        ORDER BY implementation_id, "timestamp", id
+      `).all(req.product.workspaceId, implementationIds),
+      database.prepare(`
+        SELECT contact.implementation_id, pulse.response
+        FROM product_customer_confidence_pulses pulse
+        JOIN product_customer_contacts contact ON contact.id = pulse.contact_id
+        WHERE contact.implementation_id = ANY($1::integer[])
+          AND pulse.consented_at IS NOT NULL
+          AND pulse.expires_at > CURRENT_TIMESTAMP
+      `).all(implementationIds)
+    ]);
+
+    const transitions = [];
+    const taskEvents = [];
+    for (const row of auditRows) {
+      const diff = row.diff_json && typeof row.diff_json === "object" ? row.diff_json : {};
+      if (row.action === "implementation.scope_stage_gate_updated") {
+        const fromStage = diff.before?.stage_gate_status;
+        const toStage = diff.after?.stage_gate_status;
+        if (fromStage && toStage && fromStage !== toStage) {
+          transitions.push({
+            implementationId: row.implementation_id,
+            fromStage,
+            toStage,
+            at: row.timestamp
+          });
+        }
+        continue;
+      }
+      const statusBefore = diff.statusBefore || diff.before;
+      const statusAfter = diff.statusAfter || diff.after;
+      if (!diff.taskId || !statusBefore || !statusAfter) continue;
+      taskEvents.push({
+        implementationId: row.implementation_id,
+        taskId: diff.taskId,
+        statusBefore,
+        status: statusAfter,
+        blockedBefore: diff.blockedBefore,
+        isBlocked: diff.blockedAfter,
+        blockerCategory: diff.blockerCategory,
+        stage: diff.stage,
+        at: row.timestamp
+      });
+    }
+    const report = buildPlaybookLearningReport({
+      templateId: template.id,
+      revision: template.revision,
+      comparableSince: template.updated_at,
+      cohort,
+      transitions,
+      taskEvents,
+      customerPulses: pulseRows
+    });
+    return res.json({ report, templateName: template.name });
+  });
+
   app.get("/api/product/templates/:templateId/versions", requireSession, async (req, res) => {
     if (!requirePlanFeature(req, res, "templateHistory", "Template revision history")) return;
     const templateId = validId(req.params.templateId);
@@ -6167,7 +6291,7 @@ function installProductRoutes(app, db, isProduction) {
       database.prepare(`
         SELECT s.id, s.title, s.description, s.owner, s.position, s.status, s.updated_at, s.stage,
           s.assignee_user_id, s.customer_visible, u.email AS assignee_email,
-          s.due_at, s.is_blocked, s.blocker_reason, s.blocker_next_action,
+          s.due_at, s.is_blocked, s.blocker_reason, s.blocker_next_action, s.blocker_category,
           s.estimated_duration_days, s.responsible_party,
           ${hasCsvSchemaValidation ? "s.csv_schema_json, s.csv_schema_hash," : ""}
           ${hasCredentialVerification ? "s.credential_verification_json," : ""}
@@ -7832,7 +7956,8 @@ function installProductRoutes(app, db, isProduction) {
     const stepId = validId(req.params.stepId);
     if (!implementationId || !stepId) return sendError(res, 400, "Invalid implementation task.");
     const step = await (database.prepare(`
-      SELECT s.* FROM product_implementation_steps s
+      SELECT s.*, i.stage_gate_status AS implementation_stage_gate_status
+      FROM product_implementation_steps s
       JOIN product_implementations i ON i.id = s.implementation_id
       WHERE s.id = $1 AND s.implementation_id = $2 AND i.workspace_id = $3
     `).get(stepId, implementationId, req.product.workspaceId));
@@ -7849,6 +7974,8 @@ function installProductRoutes(app, db, isProduction) {
       : typeof req.body.blockerReason === "string" ? req.body.blockerReason.trim().slice(0, 500) : null;
     const blockerNextAction = req.body.blockerNextAction === undefined ? step.blocker_next_action
       : typeof req.body.blockerNextAction === "string" ? req.body.blockerNextAction.trim().slice(0, 500) : null;
+    const blockerCategory = req.body.blockerCategory === undefined
+      ? step.blocker_category || "" : req.body.blockerCategory;
     const customerVisible = req.body.customerVisible === undefined ? Boolean(step.customer_visible) : req.body.customerVisible;
     const estimatedDurationDays = req.body.estimatedDurationDays === undefined
       ? (step.estimated_duration_days || 1) : req.body.estimatedDurationDays;
@@ -7891,6 +8018,8 @@ function installProductRoutes(app, db, isProduction) {
     if (!["not_started", "in_progress", "done"].includes(status) || owner === null || !assignee.valid
       || (dueAt !== "" && !validDate(dueAt))
       || typeof isBlocked !== "boolean" || blockerReason === null || blockerNextAction === null
+      || typeof blockerCategory !== "string"
+      || (blockerCategory !== "" && !Object.hasOwn(WAIT_CATEGORY_LABELS, blockerCategory))
       || typeof customerVisible !== "boolean"
       || csvSchema === null
       || (credentialVerificationRequested && credentialProvider === null)
@@ -7910,7 +8039,8 @@ function installProductRoutes(app, db, isProduction) {
     }
     if ((req.body.isBlocked === true
       || (typeof req.body.blockerReason === "string" && req.body.blockerReason.trim())
-      || (typeof req.body.blockerNextAction === "string" && req.body.blockerNextAction.trim()))
+      || (typeof req.body.blockerNextAction === "string" && req.body.blockerNextAction.trim())
+      || (typeof req.body.blockerCategory === "string" && req.body.blockerCategory.trim()))
       && !requirePlanFeature(req, res, "blockers", "Blocker tracking")) return;
     if (status === "done" && req.product.planDetails.features.dependencies) {
       const waiting = await (database.prepare(`
@@ -7932,20 +8062,42 @@ function installProductRoutes(app, db, isProduction) {
         LIMIT 1
       `).get(stepId);
       if (activeChangeOrder && status !== "not_started") return false;
+      const nextBlockerCategory = isBlocked ? blockerCategory : "";
       await database.prepare(`
         UPDATE product_implementation_steps
         SET status = $1, owner = $2, assignee_user_id = $3, due_at = $4, is_blocked = $5, blocker_reason = $6,
-          blocker_next_action = $7, customer_visible = $8, estimated_duration_days = $9,
-          responsible_party = $10, csv_schema_json = $11::jsonb, csv_schema_hash = $12,
-          credential_verified_provider = CASE WHEN credential_verification_json IS DISTINCT FROM $13::jsonb THEN '' ELSE credential_verified_provider END,
-          credential_verified_at = CASE WHEN credential_verification_json IS DISTINCT FROM $13::jsonb THEN NULL ELSE credential_verified_at END,
-          credential_verification_json = $13::jsonb, updated_at = CURRENT_TIMESTAMP
-        WHERE id = $14 AND implementation_id = $15
+          blocker_next_action = $7, blocker_category = $8, customer_visible = $9, estimated_duration_days = $10,
+          responsible_party = $11, csv_schema_json = $12::jsonb, csv_schema_hash = $13,
+          credential_verified_provider = CASE WHEN credential_verification_json IS DISTINCT FROM $14::jsonb THEN '' ELSE credential_verified_provider END,
+          credential_verified_at = CASE WHEN credential_verification_json IS DISTINCT FROM $14::jsonb THEN NULL ELSE credential_verified_at END,
+          credential_verification_json = $14::jsonb, updated_at = CURRENT_TIMESTAMP
+        WHERE id = $15 AND implementation_id = $16
       `).run(status, owner, assignee.id, dueAt, isBlocked, isBlocked ? blockerReason : "",
-        isBlocked ? blockerNextAction : "", customerVisible, estimatedDurationDays, responsibleParty,
+        isBlocked ? blockerNextAction : "", nextBlockerCategory, customerVisible, estimatedDurationDays, responsibleParty,
         JSON.stringify(csvSchema), nextCsvSchemaHash,
         JSON.stringify(credentialProvider ? { provider: credentialProvider } : {}),
         stepId, implementationId);
+      if (status !== step.status || isBlocked !== Boolean(step.is_blocked)
+        || nextBlockerCategory !== (step.blocker_category || "")) {
+        await writeAuditLog({
+          workspaceId: req.product.workspaceId,
+          implementationId,
+          actorId: `user:${req.product.userId}`,
+          actorEmail: req.product.email,
+          ipAddress: req.ip,
+          action: "task.playbook_signal_updated",
+          diff: {
+            taskId: stepId,
+            statusBefore: step.status,
+            statusAfter: status,
+            blockedBefore: Boolean(step.is_blocked),
+            blockedAfter: isBlocked,
+            blockerCategory: nextBlockerCategory,
+            stage: step.implementation_stage_gate_status,
+            responsibleParty
+          }
+        });
+      }
       await enqueueWorkspaceEvent(req.product.workspaceId, implementationId, "task.updated", {
         taskTitle: step.title,
         status,
