@@ -14,11 +14,13 @@ const { makePasswordHash } = require("../product-auth");
 const { relayHelpReply } = require("../public/relay-help");
 
 let serverProcess;
+let auxiliaryServerProcesses = [];
 let schemaAdminPool;
 let testPool;
 let testDatabaseUrl;
 let testSchema;
 let baseUrl;
+let testServerEnvironment;
 let emailServer;
 let malwareScannerServer;
 let emailMessages = [];
@@ -43,12 +45,12 @@ async function availablePort() {
 
 async function request(route, options = {}) {
   const headers = new Headers(options.headers || {});
-  const { adminToken, omitOrigin, ...requestOptions } = options;
+  const { adminToken, omitOrigin, serverUrl, ...requestOptions } = options;
   if (adminToken) headers.set("Authorization", `Bearer ${adminToken}`);
-  if (!omitOrigin) headers.set("Origin", options.origin || baseUrl);
+  if (!omitOrigin) headers.set("Origin", options.origin || serverUrl || baseUrl);
   if (options.cookie) headers.set("Cookie", options.cookie);
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
-  const response = await fetch(`${baseUrl}${route}`, {
+  const response = await fetch(`${serverUrl || baseUrl}${route}`, {
     ...requestOptions,
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -69,7 +71,7 @@ function encryptTestIntegrationValue(value) {
   return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join(".");
 }
 
-async function createPaidTestWorkspace({ email, password, workspaceName }) {
+async function createPaidTestWorkspace({ email, password, workspaceName, serverUrl = baseUrl }) {
   const passwordHash = await makePasswordHash(password);
   const client = await testPool.connect();
   let user;
@@ -102,6 +104,7 @@ async function createPaidTestWorkspace({ email, password, workspaceName }) {
     client.release();
   }
   const login = await request("/api/product/auth/login", {
+    serverUrl,
     method: "POST",
     body: { email, password }
   });
@@ -113,10 +116,91 @@ async function createPaidTestWorkspace({ email, password, workspaceName }) {
   };
 }
 
-async function waitForServer() {
+async function createCrmTestTemplate(account, serverUrl = baseUrl) {
+  const process = await request("/api/product/processes", {
+    serverUrl,
+    method: "POST",
+    cookie: account.cookie,
+    body: { name: "CRM import test process", description: "Controlled CRM import test workflow." }
+  });
+  assert.equal(process.response.status, 201, JSON.stringify(process.data));
+  const step = await request(`/api/product/processes/${process.data.process.id}/steps`, {
+    serverUrl,
+    method: "POST",
+    cookie: account.cookie,
+    body: {
+      title: "Review imported setup",
+      description: "Validate the imported customer configuration.",
+      owner: "Relay implementation team",
+      stage: "Setup"
+    }
+  });
+  assert.equal(step.response.status, 201, JSON.stringify(step.data));
+  const readiness = await request(`/api/product/processes/${process.data.process.id}/test`, {
+    serverUrl,
+    method: "POST",
+    cookie: account.cookie,
+    body: {}
+  });
+  assert.equal(readiness.data.check.result, "ready", JSON.stringify(readiness.data));
+  const template = await request("/api/product/templates", {
+    serverUrl,
+    method: "POST",
+    cookie: account.cookie,
+    body: { processId: process.data.process.id, name: "CRM controlled pilot template" }
+  });
+  assert.equal(template.response.status, 201, JSON.stringify(template.data));
+  return template.data.template;
+}
+
+async function configureCrmTestIntegrations(account, template) {
+  const workspaceId = account.workspace.id;
+  await testQuery(`
+    UPDATE product_workspace_subscriptions
+    SET plan = 'custom', expires_at = CURRENT_TIMESTAMP + INTERVAL '1 month'
+    WHERE workspace_id = $1
+  `, [workspaceId]);
+  const tokenExpiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  await testQuery(`
+    INSERT INTO product_workspace_integrations
+      (workspace_id, provider, access_token_cipher, refresh_token_cipher, token_expires_at,
+        external_account_id, configuration_json, hubspot_onboarding_pipeline_id,
+        hubspot_onboarding_stage_id, hubspot_onboarding_template_id)
+    VALUES ($1, 'hubspot', $2, '', $3, 'test-hubspot-account', '{}'::jsonb,
+      'test-pipeline', 'test-closed-won', $4)
+  `, [
+    workspaceId,
+    encryptTestIntegrationValue("fake-hubspot-access-token"),
+    tokenExpiry,
+    template.id
+  ]);
+  await testQuery(`
+    INSERT INTO product_workspace_integrations
+      (workspace_id, provider, access_token_cipher, refresh_token_cipher, token_expires_at,
+        external_account_id, configuration_json)
+    VALUES ($1, 'salesforce', $2, '', $3, 'test-salesforce-account',
+      $4::jsonb)
+  `, [
+    workspaceId,
+    encryptTestIntegrationValue("fake-salesforce-access-token"),
+    tokenExpiry,
+    JSON.stringify({
+      instanceUrl: "https://relay-test.my.salesforce.com",
+      loginUrl: "https://test.salesforce.com"
+    })
+  ]);
+  await testQuery(`
+    INSERT INTO product_salesforce_sku_template_mappings
+      (workspace_id, sku, template_id, updated_by)
+    VALUES ($1, 'TEST-SKU', $2, $3)
+  `, [workspaceId, template.id, account.user.id]);
+  return { workspaceId };
+}
+
+async function waitForServer(serverUrl = baseUrl) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
-      const response = await fetch(`${baseUrl}/health`);
+      const response = await fetch(`${serverUrl}/health`);
       if (response.ok) return;
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -125,6 +209,29 @@ async function waitForServer() {
   throw new Error("Relay server did not become ready in time.");
 }
 
+async function startAuxiliaryServer(environmentOverrides = {}) {
+  const port = await availablePort();
+  const url = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [
+    "--require",
+    path.join(__dirname, "mock-crm-fetch.cjs"),
+    path.join(__dirname, "..", "server.js")
+  ], {
+    cwd: path.join(__dirname, ".."),
+    env: { ...testServerEnvironment, PORT: String(port), PUBLIC_BASE_URL: url, ...environmentOverrides },
+    stdio: "ignore"
+  });
+  auxiliaryServerProcesses.push(child);
+  await waitForServer(url);
+  return { process: child, url };
+}
+
+async function stopChildProcess(child) {
+  if (!child || child.exitCode !== null) return;
+  const closed = once(child, "close");
+  child.kill("SIGTERM");
+  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 3000))]);
+}
 before(async () => {
   const configuredTestDatabaseUrl = process.env.RELAY_TEST_DATABASE_URL?.trim();
   if (!configuredTestDatabaseUrl) {
@@ -185,45 +292,49 @@ before(async () => {
   const malwareScannerPort = malwareScannerServer.address().port;
   const port = await availablePort();
   baseUrl = `http://127.0.0.1:${port}`;
-  serverProcess = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
+  testServerEnvironment = {
+    ...process.env,
+    NODE_ENV: "test",
+    PORT: String(port),
+    DATABASE_URL: testDatabaseUrl,
+    PUBLIC_BASE_URL: baseUrl,
+    RESEND_API_KEY: "test-email-key",
+    AUTH_EMAIL_FROM: "Relay Tests <test@example.test>",
+    AUTH_EMAIL_API_URL: `http://127.0.0.1:${emailPort}/emails`,
+    MALWARE_SCANNER_URL: `http://127.0.0.1:${malwareScannerPort}/scan`,
+    MALWARE_SCANNER_TOKEN: malwareScannerToken,
+    INTEGRATION_ENCRYPTION_KEY: testIntegrationKey.toString("base64"),
+    NOTIFICATIONS_CRON_SECRET: "test-notifications-cron-secret",
+    INQUIRY_NOTIFICATION_EMAIL: "relayautomations@gmail.com",
+    OPENAI_API_KEY: "",
+    OPENAI_MODEL: "",
+    TELEGRAM_BOT_TOKEN: "test-telegram-token",
+    TELEGRAM_CHAT_ID: "test-telegram-chat",
+    TELEGRAM_API_URL: `http://127.0.0.1:${emailPort}/telegram/sendMessage`,
+    INQUIRIES_API_TOKEN: "test-inquiry-api-token",
+    OWNER_ADMIN_TOKEN: "test-owner-admin-token",
+    RELAY_TEST_MOCK_CRM: "1",
+    CRM_IMPORT_REVIEW_WORKSPACE_IDS: ""
+  };
+  serverProcess = spawn(process.execPath, [
+    "--require",
+    path.join(__dirname, "mock-crm-fetch.cjs"),
+    path.join(__dirname, "..", "server.js")
+  ], {
     cwd: path.join(__dirname, ".."),
-    env: {
-      ...process.env,
-      NODE_ENV: "test",
-      PORT: String(port),
-      DATABASE_URL: testDatabaseUrl,
-      PUBLIC_BASE_URL: baseUrl,
-      RESEND_API_KEY: "test-email-key",
-      AUTH_EMAIL_FROM: "Relay Tests <test@example.test>",
-      AUTH_EMAIL_API_URL: `http://127.0.0.1:${emailPort}/emails`,
-      MALWARE_SCANNER_URL: `http://127.0.0.1:${malwareScannerPort}/scan`,
-      MALWARE_SCANNER_TOKEN: malwareScannerToken,
-      INTEGRATION_ENCRYPTION_KEY: testIntegrationKey.toString("base64"),
-      NOTIFICATIONS_CRON_SECRET: "test-notifications-cron-secret",
-      INQUIRY_NOTIFICATION_EMAIL: "relayautomations@gmail.com",
-      OPENAI_API_KEY: "",
-      OPENAI_MODEL: "",
-      TELEGRAM_BOT_TOKEN: "test-telegram-token",
-      TELEGRAM_CHAT_ID: "test-telegram-chat",
-      TELEGRAM_API_URL: `http://127.0.0.1:${emailPort}/telegram/sendMessage`,
-      INQUIRIES_API_TOKEN: "test-inquiry-api-token",
-      OWNER_ADMIN_TOKEN: "test-owner-admin-token",
-    },
+    env: testServerEnvironment,
     stdio: "ignore"
   });
   await waitForServer();
   const initializedMigration = await testQuery("SELECT version FROM relay_schema_migrations");
-  assert.deepEqual(initializedMigration.rows.map((row) => row.version), Array.from({ length: 22 }, (_, index) => index + 1));
+  assert.deepEqual(initializedMigration.rows.map((row) => row.version), Array.from({ length: 25 }, (_, index) => index + 1));
   const removedHelpConsentTable = await testQuery("SELECT to_regclass('product_help_consents') AS relation");
   assert.equal(removedHelpConsentTable.rows[0].relation, null);
 });
 
 after(async () => {
-  if (serverProcess && serverProcess.exitCode === null) {
-    const closed = once(serverProcess, "close");
-    serverProcess.kill("SIGTERM");
-    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 3000))]);
-  }
+  await Promise.all(auxiliaryServerProcesses.map(stopChildProcess));
+  await stopChildProcess(serverProcess);
   if (emailServer) {
     const closed = once(emailServer, "close");
     emailServer.close();
@@ -1727,6 +1838,11 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   const universalToken = universalLink.data.customerPortalToken;
   const universalPortal = await request(`/api/product/customer/${universalToken}`);
   assert.equal(universalPortal.response.status, 200);
+  assert.equal(universalPortal.data.canShareConfidencePulse, false);
+  assert.equal((await request(`/api/product/customer/${universalToken}/confidence-pulse`, {
+    method: "POST",
+    body: { response: "on_track", consent: true }
+  })).response.status, 403);
   assert.equal(universalPortal.data.requirements.some((item) => item.id === secondRequirementId), false);
   assert.equal(universalPortal.data.requirements.some((item) => item.id === dateRequirement.data.requirement.id), false);
 
@@ -1784,6 +1900,102 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(namedCustomerPortal.response.status, 200);
   assert.equal(namedCustomerPortal.data.contact.name, "Taylor Customer");
   assert.equal(namedCustomerPortal.data.targetLaunchDate, "2027-04-15");
+  assert.equal(namedCustomerPortal.data.canShareConfidencePulse, true);
+  assert.equal(namedCustomerPortal.data.confidencePulse, null);
+  const missingConfidencePayload = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "POST" }
+  );
+  assert.equal(missingConfidencePayload.response.status, 400);
+  const missingConfidenceConsent = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "POST", body: { response: "need_support", consent: false } }
+  );
+  assert.equal(missingConfidenceConsent.response.status, 400);
+  const invalidConfidenceResponse = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "POST", body: { response: "successful", consent: true } }
+  );
+  assert.equal(invalidConfidenceResponse.response.status, 400);
+  const firstConfidenceResponse = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "POST", body: { response: "some_concerns", consent: true } }
+  );
+  assert.equal(firstConfidenceResponse.response.status, 200, JSON.stringify(firstConfidenceResponse.data));
+  const updatedConfidenceResponse = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "POST", body: { response: "need_support", consent: true } }
+  );
+  assert.equal(updatedConfidenceResponse.response.status, 200);
+  assert.equal(updatedConfidenceResponse.data.response, "need_support");
+  const savedConfidencePulses = await testQuery(`
+    SELECT response, consented_at, expires_at
+    FROM product_customer_confidence_pulses
+    WHERE contact_id = $1
+  `, [customerInvitation.data.contact.id]);
+  assert.equal(savedConfidencePulses.rows.length, 1, "updates replace the latest response for a contact");
+  assert.equal(savedConfidencePulses.rows[0].response, "need_support");
+  assert.ok(savedConfidencePulses.rows[0].consented_at);
+  assert.ok(new Date(savedConfidencePulses.rows[0].expires_at) > new Date());
+  assert.equal((await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`
+  )).data.canDelete, true);
+  const managerConfidenceView = await request(
+    `/api/product/implementations/${universalImplementation.data.implementation.id}`,
+    { cookie: ownerCookie }
+  );
+  assert.equal(managerConfidenceView.response.status, 200);
+  assert.equal(managerConfidenceView.data.implementation.customerConfidencePulses.length, 1);
+  assert.equal(managerConfidenceView.data.implementation.customerConfidencePulses[0].response, "need_support");
+  const confidenceViewerInvite = await request("/api/product/invites", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { email: "confidence-viewer@relaytest.example", role: "contributor" }
+  });
+  assert.equal(confidenceViewerInvite.response.status, 201);
+  const confidenceViewerSignup = await request("/api/product/auth/signup", {
+    method: "POST",
+    body: {
+      email: "confidence-viewer@relaytest.example",
+      password: "confidence-viewer-test-password",
+      inviteToken: new URL(confidenceViewerInvite.data.invite.inviteUrl).searchParams.get("invite")
+    }
+  });
+  assert.equal(confidenceViewerSignup.response.status, 201);
+  const confidenceViewerCookie = confidenceViewerSignup.response.headers.get("set-cookie").split(";")[0];
+  const contributorConfidenceView = await request(
+    `/api/product/implementations/${universalImplementation.data.implementation.id}`,
+    { cookie: confidenceViewerCookie }
+  );
+  assert.equal(contributorConfidenceView.response.status, 200);
+  assert.equal(Object.hasOwn(contributorConfidenceView.data.implementation, "customerConfidencePulses"), false);
+  await testQuery(`
+    UPDATE product_customer_confidence_pulses
+    SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+    WHERE contact_id = $1
+  `, [customerInvitation.data.contact.id]);
+  const cleanupConfidencePulses = await request("/api/product/internal/process-events", {
+    method: "POST",
+    adminToken: "test-notifications-cron-secret"
+  });
+  assert.equal(cleanupConfidencePulses.response.status, 200);
+  assert.equal(cleanupConfidencePulses.data.confidencePulsesDeleted, 1);
+  assert.equal((await request(`/api/product/customer/${namedCustomerToken}`)).data.confidencePulse, null);
+  const restoreConfidencePulse = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "POST", body: { response: "on_track", consent: true } }
+  );
+  assert.equal(restoreConfidencePulse.response.status, 200);
+  const deletedConfidencePulse = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "DELETE" }
+  );
+  assert.equal(deletedConfidencePulse.response.status, 200);
+  assert.equal(deletedConfidencePulse.data.deleted, true);
+  assert.equal((await request(`/api/product/customer/${namedCustomerToken}`)).data.confidencePulse, null);
+  assert.equal((await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`
+  )).data.canDelete, false);
   const emailsBeforeRejectedInvitation = emailMessages.length;
   const rejectedInvitation = await request(
     `/api/product/implementations/${universalImplementation.data.implementation.id}/customer-contacts`,
@@ -1914,6 +2126,10 @@ test("Relay product supports the six connected jobs with workspace isolation", {
     emailMessages.at(-1).text.match(/https?:\/\/\S+/)[0]
   ).searchParams.get("token");
   assert.equal((await request(`/api/product/customer/${customerDelegationToken}`)).response.status, 200);
+  assert.equal((await request(`/api/product/customer/${customerDelegationToken}/confidence-pulse`, {
+    method: "POST",
+    body: { response: "need_support", consent: true }
+  })).response.status, 403);
   const revokeCustomerDelegation = await request(
     `/api/product/customer/${namedCustomerToken}/delegations/${customerDelegation.data.delegation.id}/revoke`,
     { method: "POST" }
@@ -1927,6 +2143,21 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   );
   const expiredNamedCustomerLink = await request(`/api/product/customer/${namedCustomerToken}`);
   assert.equal(expiredNamedCustomerLink.response.status, 404);
+  await testQuery(`
+    INSERT INTO product_customer_confidence_pulses
+      (contact_id, response, consented_at, updated_at, expires_at)
+    VALUES ($1, 'unsure', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+      CURRENT_TIMESTAMP + INTERVAL '90 days')
+  `, [customerInvitation.data.contact.id]);
+  assert.equal((await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`
+  )).data.canDelete, true, "an expired portal link still lets its contact find and delete their response");
+  const deleteExpiredLinkConfidencePulse = await request(
+    `/api/product/customer/${namedCustomerToken}/confidence-pulse`,
+    { method: "DELETE" }
+  );
+  assert.equal(deleteExpiredLinkConfidencePulse.response.status, 200);
+  assert.equal(deleteExpiredLinkConfidencePulse.data.deleted, true);
   const renewalEmailIndex = emailMessages.length;
   const renewal = await request(`/api/product/customer/${namedCustomerToken}/renew`, {
     method: "POST",
@@ -2282,6 +2513,230 @@ test("Starter plan enforces limits while keeping included prerequisites and gati
     body: { templateId: templates[1].id, customerName: "Sixth Customer" }
   });
   assert.equal(overLimitImplementation.response.status, 409);
+});
+
+test("HubSpot and Salesforce imports are deduplicated and the opt-in pilot waits for review", {
+  skip: databaseTestSkipReason || undefined
+}, async () => {
+  const suffix = randomBytes(5).toString("hex");
+  const legacyAccount = await createPaidTestWorkspace({
+    email: `crm-legacy-${suffix}@relaytest.example`,
+    password: "crm-import-test-password",
+    workspaceName: `CRM legacy test ${suffix}`
+  });
+  const legacyTemplate = await createCrmTestTemplate(legacyAccount);
+  await configureCrmTestIntegrations(legacyAccount, legacyTemplate);
+  const emailCountBeforeLegacySync = emailMessages.length;
+
+  const legacyHubSpotSync = await request("/api/product/integrations/hubspot/sync", {
+    method: "POST",
+    cookie: legacyAccount.cookie,
+    body: {}
+  });
+  assert.equal(legacyHubSpotSync.response.status, 200, JSON.stringify(legacyHubSpotSync.data));
+  assert.equal(legacyHubSpotSync.data.created, 1);
+  assert.equal(legacyHubSpotSync.data.draftsCreated, 0);
+  const legacySalesforceSync = await request("/api/product/integrations/salesforce/sync", {
+    method: "POST",
+    cookie: legacyAccount.cookie,
+    body: {}
+  });
+  assert.equal(legacySalesforceSync.response.status, 200, JSON.stringify(legacySalesforceSync.data));
+  assert.equal(legacySalesforceSync.data.created, 1);
+  assert.equal(legacySalesforceSync.data.draftsCreated, 0);
+  const legacyImports = await testQuery(`
+    SELECT
+      (SELECT COUNT(*)::integer FROM product_hubspot_imports WHERE workspace_id = $1) AS hubspot,
+      (SELECT COUNT(*)::integer FROM product_salesforce_imports
+        WHERE workspace_id = $1 AND status = 'imported') AS salesforce,
+      (SELECT COUNT(*)::integer FROM product_implementations WHERE workspace_id = $1) AS implementations,
+      (SELECT COUNT(*)::integer FROM product_external_action_approvals
+        WHERE workspace_id = $1 AND payload->>'purpose' = 'customer_portal_invitation'
+          AND status = 'pending') AS invitations
+  `, [legacyAccount.workspace.id]);
+  assert.deepEqual(legacyImports.rows[0], {
+    hubspot: 1,
+    salesforce: 1,
+    implementations: 2,
+    invitations: 2
+  });
+  assert.equal(emailMessages.length, emailCountBeforeLegacySync, "legacy CRM imports must not send invitation email before approval");
+
+  const replayHubSpot = await request("/api/product/integrations/hubspot/sync", {
+    method: "POST",
+    cookie: legacyAccount.cookie,
+    body: {}
+  });
+  const replaySalesforce = await request("/api/product/integrations/salesforce/sync", {
+    method: "POST",
+    cookie: legacyAccount.cookie,
+    body: {}
+  });
+  assert.equal(replayHubSpot.data.created, 0);
+  assert.equal(replaySalesforce.data.created, 0);
+  const legacyReplayCounts = await testQuery(`
+    SELECT COUNT(*)::integer AS implementations
+    FROM product_implementations WHERE workspace_id = $1
+  `, [legacyAccount.workspace.id]);
+  assert.equal(legacyReplayCounts.rows[0].implementations, 2);
+
+  const pilotAccount = await createPaidTestWorkspace({
+    email: `crm-pilot-${suffix}@relaytest.example`,
+    password: "crm-import-test-password",
+    workspaceName: `CRM review pilot ${suffix}`
+  });
+  const pilotTemplate = await createCrmTestTemplate(pilotAccount);
+  await configureCrmTestIntegrations(pilotAccount, pilotTemplate);
+  const pilotServer = await startAuxiliaryServer({
+    CRM_IMPORT_REVIEW_WORKSPACE_IDS: String(pilotAccount.workspace.id)
+  });
+  try {
+    const emailCountBeforePilot = emailMessages.length;
+    const pilotHubSpotSync = await request("/api/product/integrations/hubspot/sync", {
+      serverUrl: pilotServer.url,
+      method: "POST",
+      cookie: pilotAccount.cookie,
+      body: {}
+    });
+    const pilotSalesforceSync = await request("/api/product/integrations/salesforce/sync", {
+      serverUrl: pilotServer.url,
+      method: "POST",
+      cookie: pilotAccount.cookie,
+      body: {}
+    });
+    assert.equal(pilotHubSpotSync.response.status, 200, JSON.stringify(pilotHubSpotSync.data));
+    assert.equal(pilotSalesforceSync.response.status, 200, JSON.stringify(pilotSalesforceSync.data));
+    assert.equal(pilotHubSpotSync.data.created, 0);
+    assert.equal(pilotHubSpotSync.data.draftsCreated, 1);
+    assert.equal(pilotSalesforceSync.data.created, 0);
+    assert.equal(pilotSalesforceSync.data.draftsCreated, 1);
+
+    const reviewQueue = await request("/api/product/crm-import-drafts", {
+      serverUrl: pilotServer.url,
+      cookie: pilotAccount.cookie
+    });
+    assert.equal(reviewQueue.response.status, 200, JSON.stringify(reviewQueue.data));
+    assert.equal(reviewQueue.data.enabled, true);
+    assert.equal(reviewQueue.data.drafts.length, 2);
+    const hubspotDraft = reviewQueue.data.drafts.find((draft) => draft.provider === "hubspot");
+    const salesforceDraft = reviewQueue.data.drafts.find((draft) => draft.provider === "salesforce");
+    assert.equal(hubspotDraft.source_facts.companyName, "HubSpot Test Company");
+    assert.equal(hubspotDraft.template_snapshot.templates[0].name, pilotTemplate.name);
+    assert.equal(salesforceDraft.source_facts.productSkus[0], "TEST-SKU");
+    assert.equal(salesforceDraft.source_facts.templateMappings[0].templateName, pilotTemplate.name);
+    assert.equal(salesforceDraft.template_snapshot.steps[0].title, "Review imported setup");
+
+    const pilotBeforeApproval = await testQuery(`
+      SELECT
+        (SELECT COUNT(*)::integer FROM product_implementations WHERE workspace_id = $1) AS implementations,
+        (SELECT COUNT(*)::integer FROM product_customer_contacts contact
+          JOIN product_implementations implementation ON implementation.id = contact.implementation_id
+          WHERE implementation.workspace_id = $1) AS contacts,
+        (SELECT COUNT(*)::integer FROM product_external_action_approvals
+          WHERE workspace_id = $1 AND payload->>'purpose' = 'customer_portal_invitation') AS invitations
+    `, [pilotAccount.workspace.id]);
+    assert.deepEqual(pilotBeforeApproval.rows[0], { implementations: 0, contacts: 0, invitations: 0 });
+    assert.equal(emailMessages.length, emailCountBeforePilot);
+
+    const rollbackReplay = await request("/api/product/internal/process-events", {
+      method: "POST",
+      adminToken: "test-notifications-cron-secret"
+    });
+    assert.equal(rollbackReplay.response.status, 200, JSON.stringify(rollbackReplay.data));
+    const afterRollbackReplay = await testQuery(`
+      SELECT COUNT(*)::integer AS implementations
+      FROM product_implementations WHERE workspace_id = $1
+    `, [pilotAccount.workspace.id]);
+    assert.equal(afterRollbackReplay.rows[0].implementations, 0, "disabling the pilot must not auto-activate existing drafts");
+
+    const activateHubSpotDraft = await request(
+      `/api/product/crm-import-drafts/${hubspotDraft.id}/decision`,
+      {
+        serverUrl: pilotServer.url,
+        method: "POST",
+        cookie: pilotAccount.cookie,
+        body: { decision: "approve" }
+      }
+    );
+    assert.equal(activateHubSpotDraft.response.status, 200, JSON.stringify(activateHubSpotDraft.data));
+    assert.equal(activateHubSpotDraft.data.status, "activated");
+    assert.equal(activateHubSpotDraft.data.invitationPendingApproval, true);
+    assert.equal(emailMessages.length, emailCountBeforePilot, "approving work must not send the customer invitation");
+
+    const rejectSalesforceDraft = await request(
+      `/api/product/crm-import-drafts/${salesforceDraft.id}/decision`,
+      {
+        serverUrl: pilotServer.url,
+        method: "POST",
+        cookie: pilotAccount.cookie,
+        body: { decision: "reject" }
+      }
+    );
+    assert.equal(rejectSalesforceDraft.response.status, 200, JSON.stringify(rejectSalesforceDraft.data));
+    assert.equal(rejectSalesforceDraft.data.status, "rejected");
+    const pilotFinalCounts = await testQuery(`
+      SELECT
+        (SELECT COUNT(*)::integer FROM product_implementations WHERE workspace_id = $1) AS implementations,
+        (SELECT COUNT(*)::integer FROM product_salesforce_imports WHERE workspace_id = $1) AS salesforce_imports,
+        (SELECT COUNT(*)::integer FROM product_external_action_approvals
+          WHERE workspace_id = $1 AND payload->>'purpose' = 'customer_portal_invitation'
+            AND status = 'pending') AS pending_invitations
+    `, [pilotAccount.workspace.id]);
+    assert.deepEqual(pilotFinalCounts.rows[0], {
+      implementations: 1,
+      salesforce_imports: 0,
+      pending_invitations: 1
+    });
+
+    const approvals = await request("/api/product/external-action-approvals", {
+      serverUrl: pilotServer.url,
+      cookie: pilotAccount.cookie
+    });
+    const invitation = approvals.data.actions.find((action) =>
+      action.implementation_id === activateHubSpotDraft.data.implementation.id
+      && action.payload.purpose === "customer_portal_invitation");
+    assert.ok(invitation, "activated customer work should have a separate pending invitation approval");
+    const approveInvitation = await request(`/api/product/external-action-approvals/${invitation.id}/decision`, {
+      serverUrl: pilotServer.url,
+      method: "POST",
+      cookie: pilotAccount.cookie,
+      body: { decision: "approve" }
+    });
+    assert.equal(approveInvitation.response.status, 200, JSON.stringify(approveInvitation.data));
+    await request("/api/product/internal/process-events", {
+      serverUrl: pilotServer.url,
+      method: "POST",
+      adminToken: "test-notifications-cron-secret"
+    });
+    assert.equal(emailMessages.length, emailCountBeforePilot + 1);
+
+    const pilotReplay = await request("/api/product/internal/process-events", {
+      serverUrl: pilotServer.url,
+      method: "POST",
+      adminToken: "test-notifications-cron-secret"
+    });
+    assert.equal(pilotReplay.response.status, 200, JSON.stringify(pilotReplay.data));
+    const finalReplayCounts = await testQuery(`
+      SELECT
+        (SELECT COUNT(*)::integer FROM product_implementations WHERE workspace_id = $1) AS implementations,
+        (SELECT COUNT(*)::integer FROM product_crm_import_drafts
+          WHERE workspace_id = $1 AND provider = 'hubspot') AS hubspot_drafts,
+        (SELECT COUNT(*)::integer FROM product_crm_import_drafts
+          WHERE workspace_id = $1 AND provider = 'salesforce') AS salesforce_drafts
+    `, [pilotAccount.workspace.id]);
+    assert.deepEqual(finalReplayCounts.rows[0], {
+      implementations: 1,
+      hubspot_drafts: 1,
+      salesforce_drafts: 1
+    });
+    const unchangedLegacyWork = await testQuery(`
+      SELECT COUNT(*)::integer AS implementations
+      FROM product_implementations WHERE workspace_id = $1
+    `, [legacyAccount.workspace.id]);
+    assert.equal(unchangedLegacyWork.rows[0].implementations, 2);
+  } finally {
+    await stopChildProcess(pilotServer.process);
+  }
 });
 
 test("account deletion removes sole-member workspaces and transfers shared ownership", {

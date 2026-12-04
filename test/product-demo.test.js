@@ -155,7 +155,7 @@ test("sample workspace hides sign-in until its local demo initializes", () => {
   const productCss = readFileSync(path.join(publicDir, "product.css"), "utf8");
   const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
 
-  assert.ok(productHtml.indexOf('classList.add("workspace-demo-loading")') < productHtml.indexOf('href="product.css"'));
+  assert.ok(productHtml.indexOf('classList.add("workspace-demo-loading")') < productHtml.indexOf('href="product.css'));
   assert.match(productHtml, /id="demo-loading-screen"[^>]*role="status"/);
   assert.match(productCss, /html\.workspace-demo-loading #auth-screen\s*\{\s*display:\s*none;\s*\}/);
   assert.match(productCss, /html\.workspace-demo-loading #demo-loading-screen\s*\{\s*display:\s*grid;\s*\}/);
@@ -850,7 +850,7 @@ test("implementation detail loads independent sections concurrently", () => {
   assert.ok(start >= 0 && end > start, "implementation detail endpoint boundaries must exist");
   const detailRoute = routes.slice(start, end);
 
-  assert.match(detailRoute, /const \[\s*steps,[\s\S]*?calendarEvents\s*\] = await Promise\.all\(\[/);
+  assert.match(detailRoute, /const \[\s*steps,\s*taskDependencies,[\s\S]*?calendarEvents,\s*dateBaseline,\s*shiftHistory\s*\] = await Promise\.all\(\[/);
   assert.match(detailRoute, /implementationRequirements\(implementationId, req\.product\.workspaceId, implementation\.template_id\)/);
 });
 

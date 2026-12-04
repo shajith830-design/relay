@@ -68,4 +68,122 @@ function overdueCriticalClientTaskIds(tasks, dependencies, utcDate) {
   ).map((task) => Number(task.id)));
 }
 
-module.exports = { criticalPathTaskIds, overdueCriticalClientTaskIds };
+function parseUtcDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+}
+
+function daysBetween(start, end) {
+  const startDate = parseUtcDate(start);
+  const endDate = parseUtcDate(end);
+  if (!startDate || !endDate) return null;
+  return Math.round((endDate.getTime() - startDate.getTime()) / 86400000);
+}
+
+function calculateDelayEconomics({
+  baseline,
+  targetLaunchDate,
+  projectedGoLiveDate,
+  shiftHistory,
+  tasks,
+  dependencies,
+  asOfDate,
+  financialAvailable,
+  timeTotals
+}) {
+  if (!parseUtcDate(asOfDate)) throw new RangeError("The delay-economics reference date must be a valid UTC date.");
+
+  let forecast;
+  try {
+    const criticalIds = criticalPathTaskIds(tasks, dependencies);
+    const openCriticalTasks = tasks.filter((task) =>
+      criticalIds.has(Number(task.id)) && task.status !== "done");
+    const dueDates = openCriticalTasks.map((task) => parseUtcDate(task.due_at));
+    const validDueDates = dueDates.filter(Boolean);
+    const overdueCount = validDueDates.filter((date) =>
+      date.toISOString().slice(0, 10) < asOfDate).length;
+    const dueSoonCount = validDueDates.filter((date) => {
+      const dueDate = date.toISOString().slice(0, 10);
+      return dueDate >= asOfDate && daysBetween(asOfDate, dueDate) <= 7;
+    }).length;
+    const blockedCount = openCriticalTasks.filter((task) => task.is_blocked === true).length;
+    const missingDueDateCount = openCriticalTasks.length - validDueDates.length;
+    const status = !openCriticalTasks.length ? "completed"
+      : overdueCount || blockedCount ? "at_risk"
+        : missingDueDateCount ? "insufficient_data"
+          : dueSoonCount ? "watch" : "no_near_term_signal";
+    forecast = {
+      status,
+      criticalTaskCount: criticalIds.size,
+      openCriticalTaskCount: openCriticalTasks.length,
+      overdueCount,
+      blockedCount,
+      dueSoonCount,
+      missingDueDateCount
+    };
+  } catch (error) {
+    if (!(error instanceof RangeError)
+      && !(error instanceof Error && error.message === "Implementation task prerequisites contain a cycle.")) {
+      throw error;
+    }
+    forecast = {
+      status: "unavailable",
+      reason: error.message,
+      criticalTaskCount: 0,
+      openCriticalTaskCount: 0,
+      overdueCount: 0,
+      blockedCount: 0,
+      dueSoonCount: 0,
+      missingDueDateCount: 0
+    };
+  }
+
+  let deliveryCost = null;
+  if (financialAvailable) {
+    const loggedMinutes = Number(timeTotals.logged_minutes);
+    const deliveryCostAmount = Number(timeTotals.delivery_cost);
+    const unpricedMinutes = Number(timeTotals.unpriced_minutes);
+    if (![loggedMinutes, deliveryCostAmount, unpricedMinutes].every(Number.isFinite)) {
+      throw new RangeError("Time-entry totals must be finite numbers.");
+    }
+    deliveryCost = {
+      recordedCost: Math.round(deliveryCostAmount * 100) / 100,
+      loggedMinutes,
+      unpricedMinutes
+    };
+  }
+
+  const shiftDays = Number(shiftHistory.confirmed_shift_days);
+  const shiftedTaskCount = Number(shiftHistory.shifted_task_count);
+  if (![shiftDays, shiftedTaskCount].every(Number.isFinite)) {
+    throw new RangeError("Recorded schedule shift totals must be finite numbers.");
+  }
+
+  return {
+    baseline: baseline ? {
+      date: baseline.baseline_date,
+      source: baseline.source,
+      capturedAt: baseline.captured_at,
+      sourceAuditId: baseline.source_audit_id || null
+    } : null,
+    targetLaunchDate: targetLaunchDate || "",
+    projectedGoLiveDate: projectedGoLiveDate || "",
+    targetOffsetDays: baseline ? daysBetween(baseline.baseline_date, targetLaunchDate) : null,
+    projectedOffsetDays: baseline ? daysBetween(baseline.baseline_date, projectedGoLiveDate) : null,
+    confirmedSlippage: {
+      days: shiftDays,
+      shiftedTaskCount,
+      lastShiftDate: shiftHistory.last_shift_date || null
+    },
+    forecast,
+    asOfDate,
+    deliveryCost
+  };
+}
+
+module.exports = {
+  calculateDelayEconomics,
+  criticalPathTaskIds,
+  overdueCriticalClientTaskIds
+};

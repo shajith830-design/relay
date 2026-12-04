@@ -839,7 +839,7 @@ async function loadWorkspace() {
   const integrationResult = new URLSearchParams(window.location.search).get("integration");
   if (integrationResult) {
     const messages = {
-      hubspot_connected: "HubSpot connected. New and updated implementations will sync during event processing.",
+      hubspot_connected: "HubSpot connected. Matching CRM records will follow this workspace's import-review setting.",
       salesforce_connected: "Salesforce connected. Map product SKUs to Relay templates to start onboarding from new Closed Won opportunities.",
       connect_failed: "The integration could not be connected. Check its OAuth app settings and try again."
     };
@@ -987,6 +987,9 @@ function setView(name) {
   }
   if (name === "settings" && state.data.capabilities?.administerWorkspace && !isWorkspaceDemo) {
     loadExternalActionApprovals().catch(showError);
+  }
+  if (name === "integrations" && state.data.capabilities?.administerWorkspace && !isWorkspaceDemo) {
+    loadCrmImportDrafts().catch(showError);
   }
   if (name === "financials") loadFinancialDashboard().catch(showError);
   return true;
@@ -2154,6 +2157,67 @@ async function loadExternalActionApprovals() {
   renderExternalActionApprovals();
 }
 
+function renderCrmImportDrafts(drafts, enabled) {
+  const panel = document.getElementById("crm-import-review-panel");
+  const list = document.getElementById("crm-import-draft-list");
+  const status = document.getElementById("crm-import-review-status");
+  status.setAttribute("role", "status");
+  panel.hidden = !enabled && drafts.length === 0;
+  status.textContent = enabled
+    ? "Pilot review mode is active for this workspace. Approving creates Relay work; rejecting ignores this CRM record. Any customer invitation still needs separate approval."
+    : "Review any remaining drafts. New imports are no longer in pilot review mode; existing drafts will not be activated automatically.";
+  if (!drafts.length) {
+    list.innerHTML = '<p class="empty-state">No CRM import drafts are waiting for review.</p>';
+    return;
+  }
+  list.innerHTML = drafts.map((draft) => {
+    const facts = draft.source_facts || {};
+    const snapshot = draft.template_snapshot || {};
+    const rows = draft.provider === "hubspot"
+      ? [
+        ["Deal", facts.dealName || draft.source_record_name],
+        ["Pipeline / stage", `${facts.pipelineId || "—"} / ${facts.stageId || "—"}`],
+        ["Company", facts.companyName || "Not provided"],
+        ["Contact", facts.contactName || "Not provided"],
+        ["Contact email", facts.contactEmail || "Not provided"]
+      ]
+      : [
+        ["Opportunity", facts.opportunityName || draft.source_record_name],
+        ["Account", facts.accountName || "Not provided"],
+        ["Closed date", facts.closeDate || "Not provided"],
+        ["Product SKUs", (facts.productSkus || []).join(", ") || "Not provided"],
+        ["Primary contact", facts.primaryContactName || "Not provided"],
+        ["Contact email", facts.primaryContactEmail || "Not provided"],
+        ["SKU-to-template mapping", (facts.templateMappings || [])
+          .map((mapping) => `${mapping.sku} → ${mapping.templateName || "Unavailable"}`).join("; ") || "Not provided"]
+      ];
+    const templateNames = (snapshot.templates || []).map((template) => template.name).filter(Boolean);
+    const taskNames = (snapshot.steps || []).map((step) => step.title).filter(Boolean);
+    const shownTasks = taskNames.slice(0, 12);
+    const busy = draft.status === "activating";
+    return `<article class="list-row crm-import-draft">
+      <div>
+        <strong>${escapeHtml(draft.provider === "hubspot" ? "HubSpot" : "Salesforce")} · ${escapeHtml(draft.source_record_name || draft.source_record_id)}</strong>
+        <small>Source record: ${escapeHtml(draft.source_record_id)} · Status: ${escapeHtml(draft.status.replaceAll("_", " "))}</small>
+        <dl>${rows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>
+        <p><strong>Template used:</strong> ${escapeHtml(templateNames.join(", ") || "Unavailable")} · ${taskNames.length} task${taskNames.length === 1 ? "" : "s"}</p>
+        <small>${shownTasks.map(escapeHtml).join(" · ")}${taskNames.length > shownTasks.length ? ` · and ${taskNames.length - shownTasks.length} more` : ""}</small>
+        ${draft.last_error ? `<p class="error">${escapeHtml(draft.last_error)}</p>` : ""}
+      </div>
+      <div class="button-row">
+        <button class="button primary" type="button" data-crm-import-decision="approve" data-crm-import-draft="${draft.id}">${busy ? "Retry activation" : "Approve and activate"}</button>
+        <button class="button secondary" type="button" data-crm-import-decision="reject" data-crm-import-draft="${draft.id}">Reject draft</button>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+async function loadCrmImportDrafts() {
+  if (isWorkspaceDemo || !state.data.capabilities?.administerWorkspace) return;
+  const { enabled, drafts } = await api("/api/product/crm-import-drafts");
+  renderCrmImportDrafts(drafts, enabled);
+}
+
 function renderFinancialDashboard() {
   const dashboard = state.financialDashboard;
   if (!dashboard) return;
@@ -2532,6 +2596,31 @@ function renderLaunchEvidence(implementation) {
   }).join("");
 }
 
+function renderCustomerConfidenceResponses(implementation) {
+  const section = document.getElementById("customer-confidence-responses");
+  const list = document.getElementById("customer-confidence-response-list");
+  const responses = implementation.customerConfidencePulses;
+  section.hidden = !Array.isArray(responses);
+  if (!Array.isArray(responses)) return;
+  const labels = {
+    on_track: "I feel on track",
+    some_concerns: "I have some concerns",
+    unsure: "I'm not sure yet",
+    need_support: "I'd like support"
+  };
+  list.innerHTML = responses.length ? responses.map((pulse) => {
+    const contact = pulse.contact_name || pulse.email || "Customer contact";
+    const label = labels[pulse.response] || "Response unavailable";
+    const date = new Date(pulse.updated_at);
+    const updatedAt = Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+    return `<article class="list-card">
+      <strong>${escapeHtml(contact)}</strong>
+      <span>${escapeHtml(label)}</span>
+      ${updatedAt ? `<small>Updated ${escapeHtml(updatedAt)}</small>` : ""}
+    </article>`;
+  }).join("") : '<p class="muted">No recent customer responses.</p>';
+}
+
 async function openImplementation(implementationId) {
   if (dirtyScopes.size && !confirmDiscardChanges()) return false;
   const { implementation } = await api(`/api/product/implementations/${implementationId}`);
@@ -2543,6 +2632,7 @@ async function openImplementation(implementationId) {
   state.selectedImplementationId = implementation.id;
   state.currentImplementation = implementation;
   renderLaunchEvidence(implementation);
+  renderCustomerConfidenceResponses(implementation);
   const panel = document.getElementById("implementation-detail");
   panel.hidden = false;
   document.getElementById("implementation-detail-title").textContent = implementation.customer_name;
@@ -2733,6 +2823,69 @@ async function openImplementation(implementationId) {
       <div class="budget-burn-track" role="progressbar" aria-label="Project budget burn" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, Math.round(burn))}"><span class="budget-burn-fill ${burnLevel}" style="width:${Math.min(100, burn)}%"></span></div>
       <span class="budget-burn-description">${burn >= 100 ? "Budget exceeded" : burn >= 90 ? "Critical budget burn" : burn >= 75 ? "Budget warning" : "Within budget"}</span>`;
   }
+  const delayEconomics = implementation.delayEconomics || {};
+  const baseline = delayEconomics.baseline;
+  const baselineSourceLabels = {
+    initial_creation: "Saved when the implementation was created",
+    first_date_set: "Saved when the first target date was set",
+    audit_history: "Recovered from the earliest saved target-date audit",
+    rollout_snapshot: "Snapshot of the existing target date; original date not verified"
+  };
+  const dateOffsetLabel = (days) => days === null || days === undefined
+    ? "No verified baseline comparison"
+    : days === 0 ? "No change from baseline"
+      : `${Math.abs(Number(days))} calendar days ${Number(days) > 0 ? "later" : "earlier"} than baseline`;
+  const forecast = delayEconomics.forecast || {};
+  const forecastLabels = {
+    at_risk: "At risk",
+    watch: "Near-term watch",
+    no_near_term_signal: "No near-term signal found",
+    insufficient_data: "Insufficient schedule data",
+    completed: "Critical path complete",
+    unavailable: "Unable to assess schedule data"
+  };
+  const forecastEvidence = [
+    forecast.overdueCount ? `${forecast.overdueCount} overdue` : "",
+    forecast.blockedCount ? `${forecast.blockedCount} blocked` : "",
+    forecast.dueSoonCount ? `${forecast.dueSoonCount} due within 7 days` : "",
+    forecast.missingDueDateCount ? `${forecast.missingDueDateCount} without due dates` : ""
+  ].filter(Boolean).join(" · ") || forecast.reason || "No qualifying open-task signal.";
+  const shifts = delayEconomics.confirmedSlippage || {};
+  const deliveryCost = delayEconomics.deliveryCost;
+  const capturedDate = baseline?.capturedAt
+    ? String(baseline.capturedAt).slice(0, 10)
+    : "";
+  document.getElementById("delay-economics-summary").innerHTML = `
+    <article class="delay-economics-item"><span>Target-date baseline</span>
+      <strong>${escapeHtml(baseline?.date || "Not recorded")}</strong>
+      <small>${escapeHtml(baselineSourceLabels[baseline?.source] || "Earlier target-date history unavailable")}${capturedDate ? ` · recorded ${escapeHtml(capturedDate)}` : ""}</small>
+    </article>
+    <article class="delay-economics-item"><span>Current target date</span>
+      <strong>${escapeHtml(delayEconomics.targetLaunchDate || "Not set")}</strong>
+      <small>${escapeHtml(dateOffsetLabel(delayEconomics.targetOffsetDays))}</small>
+    </article>
+    <article class="delay-economics-item"><span>Projected go-live</span>
+      <strong>${escapeHtml(delayEconomics.projectedGoLiveDate || "Not set")}</strong>
+      <small>${escapeHtml(dateOffsetLabel(delayEconomics.projectedOffsetDays))}</small>
+    </article>
+    <article class="delay-economics-item"><span>Recorded slippage</span>
+      <strong>${Number(shifts.days) || 0} recorded schedule days</strong>
+      <small>Automatic shift ledger · ${Number(shifts.shiftedTaskCount) || 0} tasks shifted${shifts.lastShiftDate ? ` · latest ${escapeHtml(shifts.lastShiftDate)}` : ""}</small>
+    </article>
+    <article class="delay-economics-item"><span>Forecast risk signals</span>
+      <strong>${escapeHtml(forecastLabels[forecast.status] || "Not assessed")}</strong>
+      <small>${escapeHtml(forecastEvidence)} · not a predicted go-live date</small>
+    </article>
+    <article class="delay-economics-item"><span>Recorded delivery cost to date</span>
+      <strong>${deliveryCost ? formatMoney(deliveryCost.recordedCost) : "Not available"}</strong>
+      <small>${deliveryCost
+    ? `All work · not delay-attributed · ${(Number(deliveryCost.loggedMinutes) / 60).toFixed(1)} hours logged · ${(Number(deliveryCost.unpricedMinutes) / 60).toFixed(1)} hours unpriced`
+    : "Not available for this plan or access role."}</small>
+    </article>`;
+  document.getElementById("delay-economics-source-details").innerHTML = `
+    <p>Confirmed slippage counts automatic critical-path shift-ledger entries only (one projected calendar day per entry). It excludes manual target-date edits and approved change-order extensions.</p>
+    <p>Forecast-risk signals use saved task dependencies and estimated durations to identify the critical path, then check unresolved tasks for overdue, blocked, and due-within-7-days conditions. This is not a predicted launch date; missing dates or invalid prerequisites are shown as limited or unavailable data.</p>
+    <p>Delivery cost uses recorded time-entry internal-rate snapshots for all project work, not work attributed to delay. Unpriced effort is shown separately. No contract value is included or treated as lost.</p>`;
   const budgetForm = document.getElementById("budget-cap-form");
   budgetForm.hidden = !hasFinancialProtection || !state.data.capabilities?.manageFinancials;
   document.getElementById("budget-base-fee").value = implementation.base_onboarding_fee || 0;
@@ -3127,6 +3280,7 @@ document.getElementById("password-reset-request-form").addEventListener("submit"
       body: { email: document.getElementById("reset-email").value }
     });
     status.textContent = result.message;
+    status.setAttribute("role", "status");
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -3247,6 +3401,30 @@ document.getElementById("refresh-notification-delivery").addEventListener("click
 document.getElementById("refresh-external-action-approvals").addEventListener("click", () => {
   loadExternalActionApprovals().catch(showError);
 });
+
+document.getElementById("refresh-crm-import-drafts").addEventListener("click", () => {
+  loadCrmImportDrafts().catch(showError);
+});
+
+document.getElementById("crm-import-draft-list").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-crm-import-decision]");
+  if (!button) return;
+  button.disabled = true;
+  const status = document.getElementById("crm-import-review-status");
+  try {
+    const result = await api(`/api/product/crm-import-drafts/${button.dataset.crmImportDraft}/decision`, {
+      method: "POST",
+      body: { decision: button.dataset.crmImportDecision }
+    });
+    status.textContent = result.message;
+    if (result.status === "activated") await refreshWorkspace();
+    await loadCrmImportDrafts();
+  } catch (error) {
+    status.textContent = error.message;
+    status.setAttribute("role", "alert");
+    button.disabled = false;
+  }
+});
 document.getElementById("external-action-approval-list").addEventListener("click", async (event) => {
   const button = event.target.closest("[data-external-action-decision]");
   if (!button || !state.data.capabilities?.administerWorkspace) return;
@@ -3344,9 +3522,12 @@ document.getElementById("integration-list").addEventListener("click", async (eve
       });
       await refreshWorkspace();
       await loadExternalActionApprovals();
+      await loadCrmImportDrafts();
       status.textContent = result.checked !== undefined
         ? `Checked ${result.checked} linked issue${result.checked === 1 ? "" : "s"}; ${result.completed || 0} task${result.completed === 1 ? "" : "s"} completed from provider status; ${result.failures || 0} sync failure${result.failures === 1 ? "" : "s"}.`
-        : `${result.created || 0} new implementation${result.created === 1 ? "" : "s"} imported${result.failed ? `; ${result.failed} import${result.failed === 1 ? "" : "s"} need attention` : ""}. Any customer invitations remain in the approval queue.`;
+        : result.draftsCreated
+          ? `${result.created || 0} implementation${result.created === 1 ? "" : "s"} imported; ${result.draftsCreated} CRM import draft${result.draftsCreated === 1 ? "" : "s"} await review${result.failed ? `; ${result.failed} import${result.failed === 1 ? "" : "s"} need attention` : ""}. No Relay work was created from the drafts.`
+          : `${result.created || 0} new implementation${result.created === 1 ? "" : "s"} imported${result.failed ? `; ${result.failed} import${result.failed === 1 ? "" : "s"} need attention` : ""}. Any customer invitations remain in the approval queue.`;
       return;
     }
     if (connect) {

@@ -29,13 +29,20 @@
     title: $("wizard-title"), loading: $("customer-loading"), wizard: $("wizard"),
     steps: $("wizard-steps"), barFill: $("wizard-bar-fill"), banner: $("wizard-banner"), body: $("wizard-body"),
     recovery: $("customer-access-recovery"), conversation: $("customer-conversation-section"),
-    messages: $("customer-messages"), messageCount: $("customer-message-count")
+    messages: $("customer-messages"), messageCount: $("customer-message-count"),
+    confidencePulseRecovery: $("confidence-pulse-recovery")
   };
 
   /* ───────────── helpers ───────────── */
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const humanize = (value) => String(value || "").replaceAll("_", " ");
+  const confidencePulseChoices = [
+    { value: "on_track", label: "I feel on track" },
+    { value: "some_concerns", label: "I have some concerns" },
+    { value: "unsure", label: "I'm not sure yet" },
+    { value: "need_support", label: "I'd like support" }
+  ];
   function formatDate(value) {
     if (!value) return "";
     const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
@@ -152,7 +159,8 @@
     csvResults: {},
     csvValidated: {},
     credentialResults: {},
-    credentialVerified: {}
+    credentialVerified: {},
+    confidencePulseStatus: ""
   };
 
   const requirements = () => store.data?.requirements || [];
@@ -339,6 +347,32 @@
   }
   const noticeHtml = () => (store.notice ? `<p class="wizard-notice" role="status">${escapeHtml(store.notice)}</p>` : "");
 
+  function confidencePulseView() {
+    if (!store.data?.canShareConfidencePulse || isDemo) return "";
+    const pulse = store.data.confidencePulse;
+    const currentResponse = confidencePulseChoices.find((choice) => choice.value === pulse?.response);
+    return `<section class="customer-confidence-pulse" aria-labelledby="customer-confidence-pulse-title">
+      <h3 id="customer-confidence-pulse-title">Would you like support?</h3>
+      <p class="muted">This optional check-in helps your team offer support. It is not a score, does not confirm the desired outcome, and will not change your tasks. Only you, workspace admins, and implementation managers can see it. We delete it after 90 days; you can update or delete it anytime.</p>
+      ${currentResponse ? `<p class="customer-confidence-current">Your latest response: <strong>${escapeHtml(currentResponse.label)}</strong></p>` : ""}
+      <form id="confidence-pulse-form">
+        <fieldset>
+          <legend>How are you feeling about reaching the desired outcome?</legend>
+          ${confidencePulseChoices.map((choice) => `<label class="check-field">
+            <input type="radio" name="confidenceResponse" value="${choice.value}" required ${pulse?.response === choice.value ? "checked" : ""}>
+            ${escapeHtml(choice.label)}
+          </label>`).join("")}
+        </fieldset>
+        <label class="check-field"><input type="checkbox" name="confidenceConsent" required>
+          I agree to share this response with my implementation team for support. This is optional.
+        </label>
+        <button class="button secondary" type="submit">${pulse ? "Update my response" : "Share my response"}</button>
+        ${pulse ? '<button class="button link" type="button" data-action="delete-confidence-pulse">Delete my response</button>' : ""}
+        <p class="status" role="status" aria-live="polite">${escapeHtml(store.confidencePulseStatus)}</p>
+      </form>
+    </section>`;
+  }
+
   function overviewView() {
     const d = store.data;
     const nextAction = getNextCustomerAction();
@@ -355,7 +389,6 @@
     const communicationOwner = [d.communicationOwnerName, d.communicationOwnerEmail].filter(Boolean).join(" · ");
     const supportOwner = [d.supportOwnerName, d.supportOwnerEmail].filter(Boolean).join(" · ");
     const planRows = [
-      ["Success criteria", d.successCriteria],
       ["Test and acceptance", [d.testPlan, statusText(d.acceptanceStatus, ["not_started"])].filter(Boolean).join(" · ")],
       ["Training", statusText(d.trainingStatus, ["not_started"])],
       ["Adoption and change management", statusText(d.changeManagementStatus, ["not_started"])],
@@ -407,6 +440,11 @@
           ${nextAction.taskId ? `data-task="${escapeHtml(nextAction.taskId)}"` : ""}
           ${nextAction.changeOrderId ? `data-change-order="${escapeHtml(nextAction.changeOrderId)}"` : ""}>${escapeHtml(nextAction.actionLabel)}</button>` : ""}
       </section>
+      ${d.desiredOutcome || d.successCriteria ? `<section class="customer-outcome" aria-labelledby="customer-outcome-title">
+        <p class="eyebrow">Desired outcome</p><h3 id="customer-outcome-title">${escapeHtml(d.desiredOutcome || d.successCriteria)}</h3>
+        <p class="muted">This is the intended customer result. Completing tasks shows work progress; it does not by itself confirm this outcome.</p>
+      </section>` : ""}
+      ${confidencePulseView()}
       ${d.projectedGoLiveDate ? `<dl class="wizard-facts"><div><dt>Projected go-live</dt><dd>${escapeHtml(formatDate(d.projectedGoLiveDate))}</dd></div></dl>` : ""}
       ${goLiveBanner}
       ${changeOrders ? `<section aria-label="Change orders"><h3>Scope changes</h3>${changeOrders}</section>` : ""}
@@ -816,6 +854,14 @@
       }, target, "Rejecting…");
     },
 
+    "delete-confidence-pulse"(target) {
+      return guarded("confidence-pulse", async () => {
+        await request(`${base}/confidence-pulse`, { method: "DELETE" });
+        store.confidencePulseStatus = "Your response was deleted.";
+        await safeRefresh();
+      }, target, "Deleting…");
+    },
+
     "complete-task"(target) {
       const id = Number(target.dataset.task);
       return guarded(`task-${id}`, async () => {
@@ -872,6 +918,22 @@
     const target = event.target.closest("[data-action]");
     if (!target || target.disabled) return;
     actions[target.dataset.action]?.(target);
+  });
+  el.body.addEventListener("submit", (event) => {
+    if (event.target.id !== "confidence-pulse-form") return;
+    event.preventDefault();
+    const form = event.target;
+    const response = form.elements.confidenceResponse.value;
+    const consent = form.elements.confidenceConsent.checked;
+    const button = form.querySelector('button[type="submit"]');
+    return guarded("confidence-pulse", async () => {
+      await request(`${base}/confidence-pulse`, {
+        method: "POST",
+        body: { response, consent }
+      });
+      store.confidencePulseStatus = "Thanks. Your response was shared for support.";
+      await safeRefresh();
+    }, button, "Sharing…");
   });
   // Drafts are written on every keystroke; no re-render, so focus and cursor are never disturbed.
   el.body.addEventListener("input", (event) => {
@@ -957,6 +1019,23 @@
       button.disabled = false;
     }
   });
+  $("confidence-pulse-recovery-delete").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const statusEl = $("confidence-pulse-recovery-status");
+    button.disabled = true;
+    statusEl.textContent = "";
+    try {
+      const result = await request(`${base}/confidence-pulse`, { method: "DELETE" });
+      statusEl.textContent = result.deleted
+        ? "Your confidence pulse was deleted."
+        : "No saved confidence pulse was found.";
+      button.hidden = true;
+    } catch (error) {
+      statusEl.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   /* boot */
   async function init() {
@@ -982,6 +1061,17 @@
       el.loading.textContent = error.message;
       el.loading.classList.add("error");
       el.recovery.hidden = !/^[A-Za-z0-9_-]{40,60}$/.test(token);
+      el.confidencePulseRecovery.hidden = true;
+      if (!isDemo && !el.recovery.hidden) {
+        try {
+          const pulseAccess = await request(`${base}/confidence-pulse`);
+          el.confidencePulseRecovery.hidden = pulseAccess.canDelete !== true;
+        } catch (recoveryError) {
+          el.confidencePulseRecovery.hidden = false;
+          $("confidence-pulse-recovery-status").textContent =
+            `Could not check for a saved response: ${recoveryError.message} You can still try deleting it.`;
+        }
+      }
       if (error.offline && store.data) showBanner(error.message, true);
     }
   }

@@ -245,8 +245,8 @@ function relayHelpReply(message, workspaceContext) {
   if (/(stakeholder|procurement|security review|compliance|technical setup|adoption|early validation|blocker risk)/.test(question)) {
     return "Use the implementation’s Launch readiness and stakeholder/risk sections to record stakeholders, procurement and security status, technical setup, change/adoption progress, early validation, and risks. Give each risk or blocker an owner, severity, due date, and next action.";
   }
-  if (/(hubspot|closed won|crm handoff|sales deal)/.test(question)) {
-    return "Growth and Custom workspace owners can connect HubSpot, select one pipeline, its Closed Won stage, and a Relay template. Matching Closed Won deals start one Relay implementation; Relay deduplicates imports and does not modify the original sales deal. Live authorization and Closed Won polling require provider setup and testing.";
+  if (/(hubspot|salesforce|closed won|crm handoff|sales deal)/.test(question)) {
+    return "Growth and Custom workspace owners can connect HubSpot and select one pipeline, its Closed Won stage, and a Relay template. Custom workspace owners can map Salesforce product SKUs to Relay templates. Imports are deduplicated and never modify the original CRM record. By default, a matching record starts one Relay implementation; in a controlled review-pilot workspace it creates a draft that an admin must approve first. Customer invitation email always requires separate approval.";
   }
   if (/(email reminder|reminder|email notification|overdue email|customer escalation)/.test(question)) {
     return "Workspace owners can enable email notifications and choose reminder timing in Settings. Task reminders use due dates, and overdue tasks can be reminded daily. Customer escalation can email a backup customer contact after the configured quiet period. Resend and the scheduled event processor must be configured.";

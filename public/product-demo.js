@@ -91,6 +91,8 @@
       hard_lock_on_exceed: false, budgetBurn: { burn_pct: 50, logged_minutes: 3600, delivery_cost: 4200 },
       budgetOverrides: [], changeOrders: [{ id: 9050, status: "approved", additional_fee: 1500, task_ids: [9043] }],
       target_launch_date: dateOffset(5), customer_owner_name: "Priya Nair", customer_owner_email: "priya.nair@sampurna.example",
+      projected_go_live_date: dateOffset(5),
+      targetDateBaseline: { date: dateOffset(5), source: "initial_creation", capturedAt: dateOffset(-24) },
       success_criteria: "Customer team completes sandbox payment scenarios and records UAT sign-off.",
       acceptance_status: "in_progress",
       test_plan: "Record customer acceptance results for sandbox payment and callback scenarios.",
@@ -542,6 +544,10 @@
   sutraHr.created_at = dateOffset(-41);
   sutraHr.has_customer_link = false;
   sutraHr.target_launch_date = dateOffset(9);
+  sutraHr.projected_go_live_date = dateOffset(9);
+  sutraHr.targetDateBaseline = {
+    date: dateOffset(9), source: "initial_creation", capturedAt: sutraHr.created_at
+  };
   sutraHr.customer_owner_name = "Ananya Menon";
   sutraHr.customer_owner_email = "ananya.menon@sutrahr.example";
   sutraHr.success_criteria = "HR admins complete SSO validation and approve employee-field mapping.";
@@ -586,7 +592,128 @@
     applyPortalValues(implementation);
     const result = clone(implementation);
     result.customerContacts = (result.customerContacts || []).map(({ token, ...contact }) => contact);
+    result.delayEconomics = demoDelayEconomics(result);
     return { implementation: result };
+  }
+
+  function demoDelayEconomics(implementation) {
+    const asOfDate = dateOffset(0);
+    const tasks = implementation.steps || [];
+    const openTasks = tasks.filter((task) => task.status !== "done");
+    const openById = new Map(openTasks.map((task) => [Number(task.id), task]));
+    const successors = new Map([...openById.keys()].map((id) => [id, []]));
+    const indegree = new Map([...openById.keys()].map((id) => [id, 0]));
+    for (const task of openTasks) {
+      for (const dependencyId of task.dependsOn || []) {
+        const prerequisiteId = Number(dependencyId);
+        if (!openById.has(prerequisiteId)) continue;
+        successors.get(prerequisiteId).push(Number(task.id));
+        indegree.set(Number(task.id), indegree.get(Number(task.id)) + 1);
+      }
+    }
+    const queue = [...indegree].filter(([, degree]) => degree === 0).map(([id]) => id);
+    const order = [];
+    while (queue.length) {
+      const id = queue.shift();
+      order.push(id);
+      for (const successorId of successors.get(id)) {
+        indegree.set(successorId, indegree.get(successorId) - 1);
+        if (indegree.get(successorId) === 0) queue.push(successorId);
+      }
+    }
+    let forecast;
+    if (order.length !== openTasks.length) {
+      forecast = {
+        status: "unavailable",
+        reason: "Sample task prerequisites contain a cycle.",
+        criticalTaskCount: 0,
+        openCriticalTaskCount: 0,
+        overdueCount: 0,
+        blockedCount: 0,
+        dueSoonCount: 0,
+        missingDueDateCount: 0
+      };
+    } else {
+      const duration = (id) => Number(openById.get(id).estimated_duration_days) || 1;
+      const longestTo = new Map();
+      for (const id of order) {
+        const task = openById.get(id);
+        const longestPrerequisite = (task.dependsOn || [])
+          .map(Number)
+          .filter((prerequisiteId) => longestTo.has(prerequisiteId))
+          .reduce((longest, prerequisiteId) => Math.max(longest, longestTo.get(prerequisiteId)), 0);
+        longestTo.set(id, longestPrerequisite + duration(id));
+      }
+      const longestFrom = new Map();
+      for (const id of [...order].reverse()) {
+        const longestSuccessor = successors.get(id)
+          .reduce((longest, successorId) => Math.max(longest, longestFrom.get(successorId)), 0);
+        longestFrom.set(id, duration(id) + longestSuccessor);
+      }
+      const totalDuration = Math.max(0, ...longestTo.values());
+      const criticalIds = new Set([...openById.keys()].filter((id) =>
+        longestTo.get(id) + longestFrom.get(id) - duration(id) === totalDuration));
+      const criticalTasks = openTasks.filter((task) => criticalIds.has(Number(task.id)));
+      const validDueTasks = criticalTasks.filter((task) =>
+        typeof task.due_at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(task.due_at));
+      const overdueCount = validDueTasks.filter((task) => task.due_at < asOfDate).length;
+      const dueSoonCount = validDueTasks.filter((task) =>
+        task.due_at >= asOfDate && (Date.parse(`${task.due_at}T00:00:00Z`) - Date.parse(`${asOfDate}T00:00:00Z`)) / 86400000 <= 7
+      ).length;
+      const blockedCount = criticalTasks.filter((task) => task.is_blocked === true).length;
+      const missingDueDateCount = criticalTasks.length - validDueTasks.length;
+      forecast = {
+        status: !criticalTasks.length ? "completed"
+          : overdueCount || blockedCount ? "at_risk"
+            : missingDueDateCount ? "insufficient_data"
+              : dueSoonCount ? "watch" : "no_near_term_signal",
+        criticalTaskCount: criticalIds.size,
+        openCriticalTaskCount: criticalTasks.length,
+        overdueCount,
+        blockedCount,
+        dueSoonCount,
+        missingDueDateCount
+      };
+    }
+    const baseline = implementation.targetDateBaseline || null;
+    const offsetDays = (date) => {
+      if (!baseline?.date || !date) return null;
+      return Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${baseline.date}T00:00:00Z`)) / 86400000);
+    };
+    const entries = implementation.timeEntries || [];
+    const loggedMinutes = entries.reduce((sum, entry) => sum + (Number(entry.minutes) || 0), 0);
+    const pricedEntries = entries.filter((entry) =>
+      entry.rate_snapshot_present !== false
+      && (Number.isFinite(Number(entry.labor_cost))
+        || Number.isFinite(Number(entry.internal_cost_rate_snapshot))));
+    const recordedCost = pricedEntries.reduce((sum, entry) => sum + (
+      Number.isFinite(Number(entry.labor_cost))
+        ? Number(entry.labor_cost)
+        : (Number(entry.minutes) || 0) / 60 * Number(entry.internal_cost_rate_snapshot)
+    ), 0);
+    const unpricedMinutes = entries
+      .filter((entry) => !pricedEntries.includes(entry))
+      .reduce((sum, entry) => sum + (Number(entry.minutes) || 0), 0);
+    return {
+      baseline: baseline ? {
+        date: baseline.date,
+        source: baseline.source,
+        capturedAt: baseline.capturedAt,
+        sourceAuditId: null
+      } : null,
+      targetLaunchDate: implementation.target_launch_date || "",
+      projectedGoLiveDate: implementation.projected_go_live_date || "",
+      targetOffsetDays: offsetDays(implementation.target_launch_date),
+      projectedOffsetDays: offsetDays(implementation.projected_go_live_date),
+      confirmedSlippage: { days: 0, shiftedTaskCount: 0, lastShiftDate: null },
+      forecast,
+      asOfDate,
+      deliveryCost: {
+        recordedCost: Math.round(recordedCost * 100) / 100,
+        loggedMinutes,
+        unpricedMinutes
+      }
+    };
   }
 
   function readPortalSnapshots() {
@@ -1094,6 +1221,10 @@
         id: nextId++, template_id: template.id, customer_name: customerName, template_name: template.name,
         created_at: new Date().toISOString(), has_customer_link: false,
         target_launch_date: String(body.targetLaunchDate || ""),
+        projected_go_live_date: String(body.targetLaunchDate || ""),
+        targetDateBaseline: body.targetLaunchDate ? {
+          date: String(body.targetLaunchDate), source: "initial_creation", capturedAt: new Date().toISOString()
+        } : null,
         customer_owner_name: String(body.customerOwnerName || "").trim(),
         customer_owner_email: String(body.customerOwnerEmail || "").trim().toLowerCase(),
         customerContacts: [], customerMessages: [], customerFiles: [],
@@ -1160,6 +1291,11 @@
       if (!implementation) return Promise.reject(new Error("Implementation not found."));
       implementation.customer_owner_name = String(body.customerOwnerName || "").trim();
       implementation.customer_owner_email = String(body.customerOwnerEmail || "").trim().toLowerCase();
+      if (!implementation.targetDateBaseline && body.targetLaunchDate) {
+        implementation.targetDateBaseline = {
+          date: String(body.targetLaunchDate), source: "first_date_set", capturedAt: new Date().toISOString()
+        };
+      }
       implementation.target_launch_date = String(body.targetLaunchDate || "");
       for (const contact of implementation.customerContacts || []) savePortalSnapshot(contact.token, implementation, true);
       return Promise.resolve({

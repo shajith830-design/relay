@@ -34,8 +34,14 @@ test("Cloudflare configuration routes production and backend requests through Re
   assert.match(worker, /020_external_action_approvals\.sql/);
   assert.match(worker, /021_pending_customer_invitation_tokens\.sql/);
   assert.match(worker, /022_phase7_connected_workflows\.sql/);
+  assert.match(worker, /023_crm_import_review_drafts\.sql/);
+  assert.match(worker, /024_customer_confidence_pulses\.sql/);
+  assert.match(worker, /025_explainable_delay_economics\.sql/);
+  assert.match(worker, /"CRM_IMPORT_REVIEW_WORKSPACE_IDS"/);
   assert.match(worker, /"SALESFORCE_CLIENT_SECRET"/);
   assert.match(worker, /salesforceImportsCreated/);
+  assert.match(worker, /hubspotDraftsCreated/);
+  assert.match(worker, /salesforceDraftsCreated/);
   assert.match(worker, /scheduled_job_completed/);
   assert.match(worker, /scheduled_job_execution_failed/);
 });

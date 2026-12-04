@@ -34,6 +34,7 @@ test("Ray answers supported Relay workflows", () => {
   assert.match(relayHelpReply("How do I add a timeline event?"), /timeline event.*start/i);
   assert.match(relayHelpReply("How do launch readiness and go-live status work?"), /success criteria.*go-live status/i);
   assert.match(relayHelpReply("How does HubSpot Closed Won handoff work?"), /HubSpot.*pipeline.*Closed Won stage.*template/i);
+  assert.match(relayHelpReply("How does Salesforce CRM import work?"), /Salesforce.*product SKUs.*draft.*admin must approve/i);
   assert.match(relayHelpReply("How do invoice status and margin tracking work?"), /Custom.*budget caps.*burn alerts.*margin/i);
   assert.match(relayHelpReply("Does Relay connect to Slack?"), /Growth and Custom.*Slack alerts.*encrypted incoming webhook.*HubSpot.*CSV export/i);
   assert.match(relayHelpReply("Can I connect Salesforce and Jira?"), /Custom admins.*Salesforce product SKUs.*Jira Cloud or Linear.*financial details stay out of the client portal/i);

@@ -22,6 +22,9 @@ import stageGatedApprovalsMigration from "./migrations/019_stage_gated_approvals
 import externalActionApprovalsMigration from "./migrations/020_external_action_approvals.sql";
 import pendingCustomerInvitationTokensMigration from "./migrations/021_pending_customer_invitation_tokens.sql";
 import phaseSevenConnectedWorkflowsMigration from "./migrations/022_phase7_connected_workflows.sql";
+import crmImportReviewDraftsMigration from "./migrations/023_crm_import_review_drafts.sql";
+import customerConfidencePulsesMigration from "./migrations/024_customer_confidence_pulses.sql";
+import explainableDelayEconomicsMigration from "./migrations/025_explainable_delay_economics.sql";
 
 const backendPaths = [
   "/api",
@@ -56,6 +59,7 @@ async function getBackendHandler(env) {
     "SALESFORCE_CLIENT_ID",
     "SALESFORCE_CLIENT_SECRET",
     "SALESFORCE_LOGIN_URL",
+    "CRM_IMPORT_REVIEW_WORKSPACE_IDS",
     "NOTIFICATIONS_CRON_SECRET",
     "MALWARE_SCANNER_URL",
     "MALWARE_SCANNER_TOKEN",
@@ -85,7 +89,10 @@ async function getBackendHandler(env) {
     "019_stage_gated_approvals.sql": stageGatedApprovalsMigration,
     "020_external_action_approvals.sql": externalActionApprovalsMigration,
     "021_pending_customer_invitation_tokens.sql": pendingCustomerInvitationTokensMigration,
-    "022_phase7_connected_workflows.sql": phaseSevenConnectedWorkflowsMigration
+    "022_phase7_connected_workflows.sql": phaseSevenConnectedWorkflowsMigration,
+    "023_crm_import_review_drafts.sql": crmImportReviewDraftsMigration,
+    "024_customer_confidence_pulses.sql": customerConfidencePulsesMigration,
+    "025_explainable_delay_economics.sql": explainableDelayEconomicsMigration
   };
 
   handlerPromise ??= (async () => {
@@ -166,8 +173,11 @@ export default {
             processed: Number(result.processed) || 0,
             failures: Number(result.failures) || 0,
             remindersQueued: Number(result.remindersQueued) || 0,
+            hubspotImportsCreated: Number(result.hubspotImportsCreated) || 0,
+            hubspotDraftsCreated: Number(result.hubspotDraftsCreated) || 0,
             hubspotImportFailures: Number(result.hubspotImportFailures) || 0,
             salesforceImportsCreated: Number(result.salesforceImportsCreated) || 0,
+            salesforceDraftsCreated: Number(result.salesforceDraftsCreated) || 0,
             salesforceImportFailures: Number(result.salesforceImportFailures) || 0,
             engineeringIssuesCompleted: Number(result.engineeringIssuesCompleted) || 0,
             engineeringIssueFailures: Number(result.engineeringIssueFailures) || 0

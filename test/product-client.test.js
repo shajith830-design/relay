@@ -17,6 +17,10 @@ const removeDeletedProcessSource = productScript.match(/function removeDeletedPr
 assert.ok(removeDeletedProcessSource, "product.js should define removeDeletedProcess");
 const renderWorkspaceMetricsSource = productScript.match(/function renderWorkspaceMetrics\(implementations, activeCount, needsAttention\) \{[\s\S]*?\n\}/)?.[0];
 assert.ok(renderWorkspaceMetricsSource, "product.js should define renderWorkspaceMetrics");
+const renderCrmImportDraftsSource = productScript.match(/function renderCrmImportDrafts\(drafts, enabled\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(renderCrmImportDraftsSource, "product.js should define renderCrmImportDrafts");
+const escapeHtmlSource = productScript.match(/function escapeHtml\(value\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(escapeHtmlSource, "product.js should define escapeHtml");
 
 function renderWorkspaceMetrics({ implementations = [], activeCount = 0, needsAttention = 0 } = {}) {
   const elements = {
@@ -30,6 +34,25 @@ function renderWorkspaceMetrics({ implementations = [], activeCount = 0, needsAt
   runInNewContext(
     `${renderWorkspaceMetricsSource}; renderWorkspaceMetrics(implementations, activeCount, needsAttention);`,
     { ...context, implementations, activeCount, needsAttention }
+  );
+  return elements;
+}
+
+function renderCrmImportDrafts(drafts, enabled) {
+  const elements = {
+    "crm-import-review-panel": { hidden: true },
+    "crm-import-draft-list": { innerHTML: "" },
+    "crm-import-review-status": {
+      textContent: "",
+      setAttribute(name, value) { this[name] = value; }
+    }
+  };
+  const context = {
+    document: { getElementById: (id) => elements[id] }
+  };
+  runInNewContext(
+    `${escapeHtmlSource};\n${renderCrmImportDraftsSource};\nrenderCrmImportDrafts(drafts, enabled);`,
+    { ...context, drafts, enabled }
   );
   return elements;
 }
@@ -50,6 +73,55 @@ test("the login form waits while an existing session is checked", () => {
   assert.match(productCss, /html\.auth-session-checking #auth-screen\s*\{\s*display:\s*none;\s*\}/);
   assert.match(productCss, /html\.auth-session-checking #session-loading-screen\s*\{\s*display:\s*grid;\s*\}/);
   assert.equal((productScript.match(/classList\.remove\("auth-session-checking"\)/g) || []).length, 2);
+});
+
+test("CRM import drafts show source and template facts without rendering untrusted text", () => {
+  const elements = renderCrmImportDrafts([
+    {
+      id: 1,
+      provider: "hubspot",
+      source_record_id: "deal-42",
+      source_record_name: "<img src=x onerror=alert(1)>",
+      source_facts: {
+        dealName: "Pilot deal",
+        pipelineId: "pipeline-1",
+        stageId: "closed-won",
+        companyName: "Example Company"
+      },
+      template_snapshot: {
+        templates: [{ name: "Onboarding template" }],
+        steps: [{ title: "Verify access" }]
+      },
+      status: "pending_review"
+    },
+    {
+      id: 2,
+      provider: "salesforce",
+      source_record_id: "opportunity-42",
+      source_record_name: "Pilot opportunity",
+      source_facts: {
+        accountName: "Example Account",
+        productSkus: ["SKU-1"],
+        templateMappings: [{ sku: "SKU-1", templateName: "Sales onboarding" }]
+      },
+      template_snapshot: {
+        templates: [{ name: "Sales onboarding" }],
+        steps: [{ title: "Configure account" }]
+      },
+      status: "pending_review"
+    }
+  ], true);
+  const rendered = elements["crm-import-draft-list"].innerHTML;
+
+  assert.equal(elements["crm-import-review-panel"].hidden, false);
+  assert.equal(elements["crm-import-review-status"].role, "status");
+  assert.match(rendered, /Example Company/);
+  assert.match(rendered, /Onboarding template/);
+  assert.match(rendered, /Verify access/);
+  assert.match(rendered, /SKU-1 → Sales onboarding/);
+  assert.match(rendered, /Configure account/);
+  assert.match(rendered, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(rendered, /<img src=x/);
 });
 
 function createWorkspaceLoader() {

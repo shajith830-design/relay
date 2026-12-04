@@ -24,7 +24,10 @@ const {
 } = require("./public/relay-help");
 const { buildOperationsReport } = require("./public/operations-report");
 const { createJustOneCXIdentity } = require("./justonecx-identity");
-const { overdueCriticalClientTaskIds } = require("./implementation-scheduling");
+const {
+  calculateDelayEconomics,
+  overdueCriticalClientTaskIds
+} = require("./implementation-scheduling");
 const { assessLaunchReadiness } = require("./public/implementation-governance");
 const {
   APPROVAL_STAGE_GATES,
@@ -32,6 +35,10 @@ const {
   stagesRequiringApprovalBeforeMove
 } = require("./stage-gates");
 const { MalwareScannerError, scanCustomerUpload } = require("./malware-scanning");
+const {
+  isCrmImportReviewEnabled,
+  parseCrmImportReviewWorkspaceIds
+} = require("./crm-import-review");
 const {
   SALESFORCE_API_VERSION,
   composeSalesforceTemplate,
@@ -70,6 +77,7 @@ const {
 const SESSION_COOKIE = "relay_session";
 const SESSION_DAYS = 14;
 const CUSTOMER_LINK_DAYS = 30;
+const CUSTOMER_CONFIDENCE_PULSE_RETENTION_DAYS = 90;
 const CUSTOMER_FILE_LIMIT = 5 * 1024 * 1024;
 const CUSTOMER_FILE_COUNT_LIMIT = 20;
 const CUSTOMER_FILE_TOTAL_LIMIT = 25 * 1024 * 1024;
@@ -375,6 +383,9 @@ function safeDeliveryError(error) {
 
 function installProductRoutes(app, db, isProduction) {
   const database = db.database;
+  const crmImportReviewWorkspaceIds = parseCrmImportReviewWorkspaceIds(
+    process.env.CRM_IMPORT_REVIEW_WORKSPACE_IDS
+  );
 
   async function writeAuditLog({ workspaceId, implementationId = null, actorId, actorEmail, ipAddress, action, diff }) {
     await database.prepare(`
@@ -390,6 +401,40 @@ function installProductRoutes(app, db, isProduction) {
       action,
       JSON.stringify(diff || {})
     );
+  }
+
+  async function captureImplementationDateBaseline({
+    workspaceId,
+    implementationId,
+    date,
+    source,
+    actorId,
+    actorEmail,
+    ipAddress
+  }) {
+    if (!date) return null;
+    const baseline = await database.prepare(`
+      INSERT INTO product_implementation_date_baselines
+        (implementation_id, baseline_date, source, captured_by)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (implementation_id) DO NOTHING
+      RETURNING baseline_date, source, captured_at, source_audit_id
+    `).get(implementationId, date, source, actorId);
+    if (!baseline) return null;
+    await writeAuditLog({
+      workspaceId,
+      implementationId,
+      actorId,
+      actorEmail,
+      ipAddress,
+      action: "implementation.target_date_baseline_captured",
+      diff: {
+        baselineDate: baseline.baseline_date,
+        source: baseline.source,
+        capturedAt: baseline.captured_at
+      }
+    });
+    return baseline;
   }
 
   async function ensureCustomerFileScanned(file, workspaceId, implementationId) {
@@ -722,6 +767,71 @@ function installProductRoutes(app, db, isProduction) {
     return { queued: true, approvalId };
   }
 
+  async function stageImportedCustomerInvitation({
+    req, workspaceId, implementation, contactEmail, contactName
+  }) {
+    if (!contactEmail || !process.env.RESEND_API_KEY || !process.env.AUTH_EMAIL_FROM) {
+      return { queued: false };
+    }
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = hashToken(token);
+    const expiresAt = new Date(Date.now() + CUSTOMER_LINK_DAYS * 86400000).toISOString();
+    return database.transaction(async () => {
+      const current = await database.prepare(`
+        SELECT id, token_hash, pending_token_hash, invitation_sent_at, revoked_at
+        FROM product_customer_contacts
+        WHERE implementation_id = $1 AND lower(email) = lower($2)
+        FOR UPDATE
+      `).get(implementation.id, contactEmail);
+      if (current?.pending_token_hash || (current?.invitation_sent_at && !current.revoked_at)) {
+        return { queued: false };
+      }
+      let contactId;
+      let previousTokenHash = "";
+      if (current) {
+        previousTokenHash = current.token_hash;
+        const updated = await database.prepare(`
+          UPDATE product_customer_contacts
+          SET display_name = $1, pending_token_hash = $2, pending_expires_at = $3,
+            invitation_sent_at = NULL, last_activity_at = CURRENT_TIMESTAMP
+          WHERE id = $4 AND pending_token_hash IS NULL
+          RETURNING id
+        `).get(contactName, tokenHash, expiresAt, current.id);
+        if (!updated) return { queued: false };
+        contactId = updated.id;
+      } else {
+        const inserted = await database.prepare(`
+          INSERT INTO product_customer_contacts
+            (implementation_id, email, display_name, token_hash, expires_at,
+              pending_token_hash, pending_expires_at, revoked_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $5, NULL)
+          ON CONFLICT (implementation_id, email) DO NOTHING
+          RETURNING id
+        `).get(
+          implementation.id,
+          contactEmail,
+          contactName,
+          hashToken(randomBytes(32).toString("base64url")),
+          expiresAt,
+          tokenHash
+        );
+        if (!inserted) return { queued: false };
+        contactId = inserted.id;
+      }
+      const queued = await queueImportedCustomerInvitation({
+        req,
+        workspaceId,
+        implementation,
+        contactId,
+        contactEmail,
+        contactName,
+        token,
+        previousTokenHash
+      });
+      return queued;
+    });
+  }
+
   async function loadHubSpotPipelines(workspaceId) {
     const integration = await database.prepare(`
       SELECT access_token_cipher, refresh_token_cipher, token_expires_at,
@@ -751,6 +861,43 @@ function installProductRoutes(app, db, isProduction) {
         }))
       }))
     };
+  }
+
+  async function createCrmImportDraft({
+    workspaceId,
+    provider,
+    sourceRecordId,
+    sourceRecordName,
+    sourceFacts,
+    templateId,
+    templateSnapshot
+  }) {
+    return database.transaction(async () => {
+      const draft = await database.prepare(`
+        INSERT INTO product_crm_import_drafts
+          (workspace_id, provider, source_record_id, source_record_name, source_facts,
+            template_id, template_snapshot)
+        VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb)
+        ON CONFLICT (workspace_id, provider, source_record_id) DO NOTHING
+        RETURNING id
+      `).get(
+        workspaceId,
+        provider,
+        sourceRecordId,
+        sourceRecordName,
+        JSON.stringify(sourceFacts),
+        templateId,
+        JSON.stringify(templateSnapshot)
+      );
+      if (!draft) return false;
+      await writeAuditLog({
+        workspaceId,
+        actorId: `integration:${provider}`,
+        action: "integration.crm_import_draft_created",
+        diff: { draftId: draft.id, provider, sourceRecordId, templateId }
+      });
+      return true;
+    });
   }
 
   async function pollHubSpotOnboarding(integration, req) {
@@ -836,6 +983,7 @@ function installProductRoutes(app, db, isProduction) {
     let after;
     let pages = 0;
     let created = 0;
+    let draftsCreated = 0;
     do {
       if (++pages > 10) {
         throw new Error("The HubSpot handoff found more than 1,000 recently changed matching deals. Choose a narrower pipeline or contact support before retrying.");
@@ -871,6 +1019,11 @@ function installProductRoutes(app, db, isProduction) {
           FROM product_hubspot_imports WHERE workspace_id = $1 AND deal_id = $2
         `).get(workspaceId, String(deal.id));
         if (alreadyImported) continue;
+        const existingDraft = await database.prepare(`
+          SELECT id FROM product_crm_import_drafts
+          WHERE workspace_id = $1 AND provider = 'hubspot' AND source_record_id = $2
+        `).get(workspaceId, String(deal.id));
+        if (existingDraft) continue;
         let contact = null;
         const associationResponse = await fetch(
           `https://api.hubapi.com/crm/v4/objects/deals/${encodeURIComponent(deal.id)}/associations/contacts?limit=1`,
@@ -906,6 +1059,30 @@ function installProductRoutes(app, db, isProduction) {
           WHERE id = $1 AND workspace_id = $2
         `).get(integration.hubspot_onboarding_template_id, workspaceId);
         if (!template) throw new Error("The configured HubSpot onboarding template is no longer available.");
+        if (isCrmImportReviewEnabled(crmImportReviewWorkspaceIds, workspaceId)) {
+          const draftCreated = await createCrmImportDraft({
+            workspaceId,
+            provider: "hubspot",
+            sourceRecordId: String(deal.id),
+            sourceRecordName: requiredText(deal.properties?.dealname, 120),
+            sourceFacts: {
+              dealName: requiredText(deal.properties?.dealname, 120),
+              pipelineId: integration.hubspot_onboarding_pipeline_id,
+              stageId: integration.hubspot_onboarding_stage_id,
+              companyName: requiredText(contact?.company, 120),
+              contactName,
+              contactEmail
+            },
+            templateId: template.id,
+            templateSnapshot: {
+              templateIds: [Number(template.id)],
+              templates: [{ id: Number(template.id), name: template.name }],
+              steps: JSON.parse(template.steps_json)
+            }
+          });
+          if (draftCreated) draftsCreated += 1;
+          continue;
+        }
         const creation = await createImplementationFromTemplate({
           workspaceId,
           template,
@@ -913,7 +1090,8 @@ function installProductRoutes(app, db, isProduction) {
           customerOwnerName: contactName,
           customerOwnerEmail: contactEmail,
           sourceDealId: String(deal.id),
-          sourcePipelineId: String(deal.properties.pipeline)
+          sourcePipelineId: String(deal.properties.pipeline),
+          baselineActorId: "integration:hubspot"
         });
         if (!creation.implementation) throw new Error(creation.error || "The implementation could not be created.");
         const implementation = creation.implementation;
@@ -943,7 +1121,7 @@ function installProductRoutes(app, db, isProduction) {
         hubspot_onboarding_last_error = '', hubspot_onboarding_last_error_at = NULL
       WHERE workspace_id = $1 AND provider = 'hubspot'
     `).run(workspaceId);
-    return created;
+    return { created, draftsCreated };
   }
 
   async function pollSalesforceOnboarding(integration, req) {
@@ -988,6 +1166,7 @@ function installProductRoutes(app, db, isProduction) {
     let pages = 0;
     let created = 0;
     let failed = 0;
+    let draftsCreated = 0;
     if (process.env.RESEND_API_KEY && process.env.AUTH_EMAIL_FROM) {
       const unsentInvitations = await database.prepare(`
         SELECT h.opportunity_id, i.id, i.customer_name, i.target_launch_date,
@@ -1053,6 +1232,11 @@ function installProductRoutes(app, db, isProduction) {
           WHERE workspace_id = $1 AND opportunity_id = $2 AND status = 'imported'
         `).get(workspaceId, opportunity.Id);
         if (alreadyImported) continue;
+        const existingDraft = await database.prepare(`
+          SELECT id FROM product_crm_import_drafts
+          WHERE workspace_id = $1 AND provider = 'salesforce' AND source_record_id = $2
+        `).get(workspaceId, opportunity.Id);
+        if (existingDraft) continue;
         try {
           const skuCodes = (opportunity.OpportunityLineItems?.records || [])
             .map((item) => item.PricebookEntry?.Product2?.ProductCode)
@@ -1070,6 +1254,43 @@ function installProductRoutes(app, db, isProduction) {
           const customerName = requiredText(opportunity.Account?.Name, 120)
             || requiredText(opportunity.Name, 120)
             || `Salesforce opportunity ${opportunity.Id}`;
+          if (isCrmImportReviewEnabled(crmImportReviewWorkspaceIds, workspaceId)) {
+            const templateNames = new Map(templates.map((template) => [Number(template.id), template.name]));
+            const templateMappings = [...new Set(skuCodes)].map((sku) => {
+              const mapping = mappings.find((item) => item.sku === sku);
+              return {
+                sku,
+                templateId: mapping ? Number(mapping.template_id) : null,
+                templateName: mapping ? templateNames.get(Number(mapping.template_id)) || "" : ""
+              };
+            });
+            const draftCreated = await createCrmImportDraft({
+              workspaceId,
+              provider: "salesforce",
+              sourceRecordId: opportunity.Id,
+              sourceRecordName: requiredText(opportunity.Name, 120),
+              sourceFacts: {
+                opportunityName: requiredText(opportunity.Name, 120),
+                accountName: requiredText(opportunity.Account?.Name, 120),
+                closeDate: requiredText(opportunity.CloseDate, 20),
+                productSkus: [...new Set(skuCodes)],
+                templateMappings,
+                primaryContactName: contactName,
+                primaryContactEmail: contactEmail
+              },
+              templateId: composition.template.id,
+              templateSnapshot: {
+                templateIds: composition.templateIds,
+                templates: composition.templateIds.map((id) => ({
+                  id,
+                  name: templateNames.get(Number(id)) || ""
+                })),
+                steps: JSON.parse(composition.template.steps_json)
+              }
+            });
+            if (draftCreated) draftsCreated += 1;
+            continue;
+          }
           const creation = await createImplementationFromTemplate({
             workspaceId,
             template: composition.template,
@@ -1081,7 +1302,8 @@ function installProductRoutes(app, db, isProduction) {
               provider: "salesforce",
               recordId: opportunity.Id,
               recordName: opportunity.Name
-            }
+            },
+            baselineActorId: "integration:salesforce"
           });
           if (!creation.implementation) throw new Error(creation.error || "Relay could not create the implementation.");
           if (creation.duplicate) continue;
@@ -1138,7 +1360,7 @@ function installProductRoutes(app, db, isProduction) {
       WHERE workspace_id = $2 AND provider = 'salesforce'
     `).run(failed ? `${failed} Salesforce opportunity${failed === 1 ? "" : "ies"} need attention.` : "",
       workspaceId);
-    return { created, failed };
+    return { created, failed, draftsCreated };
   }
 
   async function syncEngineeringIssueLinks(workspaceId = null, provider = null) {
@@ -1270,7 +1492,10 @@ function installProductRoutes(app, db, isProduction) {
     sourceDealId = "",
     sourcePipelineId = "",
     sourceImport = null,
-    requirementTemplateIds = null
+    requirementTemplateIds = null,
+    baselineActorId = "system:implementation-creation",
+    baselineActorEmail = "",
+    baselineIpAddress = ""
   }) {
     const steps = JSON.parse(template.steps_json);
     if (!Array.isArray(steps) || steps.length === 0) {
@@ -1344,6 +1569,15 @@ function installProductRoutes(app, db, isProduction) {
           projected_go_live_date, customer_owner_name, customer_owner_email
       `).get(workspaceId, template.id, customerName, targetLaunchDate,
         customerOwnerName, customerOwnerEmail, sourceDealId, sourcePipelineId);
+      await captureImplementationDateBaseline({
+        workspaceId,
+        implementationId: implementation.id,
+        date: targetLaunchDate,
+        source: "initial_creation",
+        actorId: baselineActorId,
+        actorEmail: baselineActorEmail,
+        ipAddress: baselineIpAddress
+      });
       const insertStep = database.prepare(`
         INSERT INTO product_implementation_steps
           (implementation_id, title, description, owner, position, due_at, stage,
@@ -3490,7 +3724,12 @@ function installProductRoutes(app, db, isProduction) {
           }
         });
       });
-      return res.json({ success: true, message: "Closed Won handoff is configured. New matching deals will start once." });
+      return res.json({
+        success: true,
+        message: isCrmImportReviewEnabled(crmImportReviewWorkspaceIds, req.product.workspaceId)
+          ? "Closed Won handoff is configured. New matching deals will be drafted for workspace review."
+          : "Closed Won handoff is configured. New matching deals will start once."
+      });
     } catch (error) {
       return sendError(res, 502, error.message);
     }
@@ -3527,7 +3766,7 @@ function installProductRoutes(app, db, isProduction) {
           || !integration.hubspot_onboarding_template_id) {
           return sendError(res, 409, "Configure a Closed Won pipeline, stage, and template before syncing.");
         }
-        result = { created: await pollHubSpotOnboarding(integration, req) };
+        result = await pollHubSpotOnboarding(integration, req);
       } else if (provider === "salesforce") {
         const integration = await database.prepare(`
           SELECT workspace_id, access_token_cipher, refresh_token_cipher, token_expires_at,
@@ -3585,6 +3824,214 @@ function installProductRoutes(app, db, isProduction) {
       return sendError(res, 502, error.message);
     }
   });
+
+  app.get("/api/product/crm-import-drafts", requireSession, async (req, res) => {
+    if (!req.product.capabilities.administerWorkspace) {
+      return sendError(res, 403, "Only a workspace admin can review CRM import drafts.");
+    }
+    const drafts = await database.prepare(`
+      SELECT id, provider, source_record_id, source_record_name, source_facts,
+        template_id, template_snapshot, status, last_error, created_at, updated_at
+      FROM product_crm_import_drafts
+      WHERE workspace_id = $1
+        AND status IN ('pending_review', 'activating', 'activation_failed')
+      ORDER BY created_at, id
+      LIMIT 100
+    `).all(req.product.workspaceId);
+    return res.json({
+      enabled: isCrmImportReviewEnabled(crmImportReviewWorkspaceIds, req.product.workspaceId),
+      drafts
+    });
+  });
+
+  app.post("/api/product/crm-import-drafts/:draftId/decision", sameOrigin, requireSession,
+    limitRequests("crm-import-draft-decision", 10, 15 * 60 * 1000, "Too many CRM draft decisions. Please wait before trying again."),
+    async (req, res) => {
+      if (!req.product.capabilities.administerWorkspace) {
+        return sendError(res, 403, "Only a workspace admin can review CRM import drafts.");
+      }
+      const draftId = validId(req.params.draftId);
+      const decision = req.body.decision;
+      if (!draftId || !["approve", "reject"].includes(decision)) {
+        return sendError(res, 400, "Choose whether to approve or reject this CRM import draft.");
+      }
+      const claimed = await database.transaction(async () => {
+        const draft = await database.prepare(`
+          SELECT id, provider, source_record_id, source_record_name, source_facts,
+            template_id, template_snapshot, status, updated_at
+          FROM product_crm_import_drafts
+          WHERE id = $1 AND workspace_id = $2
+          FOR UPDATE
+        `).get(draftId, req.product.workspaceId);
+        if (!draft) return { notFound: true };
+        if (decision === "reject") {
+          if (!["pending_review", "activation_failed"].includes(draft.status)) {
+            return { conflict: draft.status };
+          }
+          await database.prepare(`
+            UPDATE product_crm_import_drafts
+            SET status = 'rejected', reviewed_by = $1, reviewed_at = CURRENT_TIMESTAMP,
+              last_error = '', updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2 AND workspace_id = $3
+          `).run(req.product.userId, draftId, req.product.workspaceId);
+          await writeAuditLog({
+            workspaceId: req.product.workspaceId,
+            actorId: `user:${req.product.userId}`,
+            actorEmail: req.product.email,
+            ipAddress: req.ip,
+            action: "integration.crm_import_draft_rejected",
+            diff: {
+              draftId,
+              provider: draft.provider,
+              sourceRecordId: draft.source_record_id
+            }
+          });
+          return { rejected: true };
+        }
+        const staleActivation = draft.status === "activating"
+          && Date.parse(draft.updated_at) <= Date.now() - 10 * 60 * 1000;
+        if (!["pending_review", "activation_failed"].includes(draft.status) && !staleActivation) {
+          return { conflict: draft.status };
+        }
+        const updated = await database.prepare(`
+          UPDATE product_crm_import_drafts
+          SET status = 'activating', reviewed_by = $1,
+            reviewed_at = CURRENT_TIMESTAMP, last_error = '', updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2 AND workspace_id = $3
+          RETURNING id
+        `).get(req.product.userId, draftId, req.product.workspaceId);
+        return updated ? { draft } : { conflict: "changed" };
+      });
+      if (claimed.notFound) return sendError(res, 404, "CRM import draft not found.");
+      if (claimed.conflict) {
+        return sendError(res, 409, `This CRM import draft cannot be reviewed while it is ${claimed.conflict}.`);
+      }
+      if (claimed.rejected) {
+        return res.json({ status: "rejected", message: "Draft rejected. No implementation or customer invitation was created." });
+      }
+
+      const draft = claimed.draft;
+      try {
+        const snapshot = draft.template_snapshot;
+        const sourceFacts = draft.source_facts;
+        const templateIds = Array.isArray(snapshot?.templateIds)
+          ? [...new Set(snapshot.templateIds.map(validId).filter(Boolean))]
+          : [];
+        if (!snapshot || !Array.isArray(snapshot.steps) || snapshot.steps.length === 0
+          || !templateIds.includes(Number(draft.template_id))
+          || !sourceFacts || typeof sourceFacts !== "object" || Array.isArray(sourceFacts)) {
+          throw new Error("The saved CRM draft is incomplete. Reject it and run a fresh sync after correcting the source.");
+        }
+        const availableTemplates = await database.prepare(`
+          SELECT id FROM product_templates
+          WHERE workspace_id = $1 AND id = ANY($2::int[])
+        `).all(req.product.workspaceId, templateIds);
+        if (availableTemplates.length !== templateIds.length) {
+          throw new Error("A template used by this CRM draft is no longer available in the workspace.");
+        }
+        const customerName = requiredText(sourceFacts.companyName, 120)
+          || requiredText(sourceFacts.accountName, 120)
+          || requiredText(sourceFacts.dealName, 120)
+          || requiredText(sourceFacts.opportunityName, 120)
+          || requiredText(draft.source_record_name, 120)
+          || `${draft.provider === "hubspot" ? "HubSpot deal" : "Salesforce opportunity"} ${draft.source_record_id}`;
+        const template = {
+          id: Number(draft.template_id),
+          name: requiredText(snapshot.templates?.[0]?.name, 100) || "CRM import template",
+          steps_json: JSON.stringify(snapshot.steps)
+        };
+        const creation = await createImplementationFromTemplate({
+          workspaceId: req.product.workspaceId,
+          template,
+          customerName,
+          customerOwnerName: requiredText(sourceFacts.contactName, 120)
+            || requiredText(sourceFacts.primaryContactName, 120),
+          customerOwnerEmail: typeof (sourceFacts.contactEmail || sourceFacts.primaryContactEmail) === "string"
+            ? (sourceFacts.contactEmail || sourceFacts.primaryContactEmail).trim().toLowerCase()
+            : "",
+          baselineActorId: `user:${req.product.userId}`,
+          baselineActorEmail: req.product.email,
+          baselineIpAddress: req.ip,
+          ...(draft.provider === "hubspot" ? {
+            sourceDealId: draft.source_record_id,
+            sourcePipelineId: requiredText(sourceFacts.pipelineId, 120)
+          } : {
+            sourceImport: {
+              provider: "salesforce",
+              recordId: draft.source_record_id,
+              recordName: draft.source_record_name
+            },
+            requirementTemplateIds: templateIds
+          })
+        });
+        if (!creation.implementation) {
+          throw new Error(creation.error || "Relay could not activate the CRM import draft.");
+        }
+        const contactName = requiredText(sourceFacts.contactName, 120)
+          || requiredText(sourceFacts.primaryContactName, 120);
+        const contactEmail = typeof (sourceFacts.contactEmail || sourceFacts.primaryContactEmail) === "string"
+          ? (sourceFacts.contactEmail || sourceFacts.primaryContactEmail).trim().toLowerCase()
+          : "";
+        const invitation = await stageImportedCustomerInvitation({
+          req,
+          workspaceId: req.product.workspaceId,
+          implementation: creation.implementation,
+          contactEmail,
+          contactName
+        });
+        await database.transaction(async () => {
+          await database.prepare(`
+            UPDATE product_crm_import_drafts
+            SET status = 'activated', implementation_id = $1, last_error = '',
+              updated_at = CURRENT_TIMESTAMP
+            WHERE id = $2 AND workspace_id = $3 AND status = 'activating'
+          `).run(creation.implementation.id, draftId, req.product.workspaceId);
+          await writeAuditLog({
+            workspaceId: req.product.workspaceId,
+            implementationId: creation.implementation.id,
+            actorId: `user:${req.product.userId}`,
+            actorEmail: req.product.email,
+            ipAddress: req.ip,
+            action: "integration.crm_import_draft_activated",
+            diff: {
+              draftId,
+              provider: draft.provider,
+              sourceRecordId: draft.source_record_id,
+              templateId: draft.template_id,
+              implementationId: creation.implementation.id
+            }
+          });
+        });
+        return res.json({
+          status: "activated",
+          implementation: creation.implementation,
+          invitationPendingApproval: invitation.queued,
+          message: invitation.queued
+            ? "Implementation activated. The customer invitation is queued for separate workspace approval; no email has been sent."
+            : "Implementation activated. No customer invitation was sent."
+        });
+      } catch (error) {
+        await database.prepare(`
+          UPDATE product_crm_import_drafts
+          SET status = 'activation_failed', last_error = $1, updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2 AND workspace_id = $3 AND status = 'activating'
+        `).run(error.message.slice(0, 500), draftId, req.product.workspaceId);
+        await writeAuditLog({
+          workspaceId: req.product.workspaceId,
+          actorId: `user:${req.product.userId}`,
+          actorEmail: req.product.email,
+          ipAddress: req.ip,
+          action: "integration.crm_import_draft_activation_failed",
+          diff: {
+            draftId,
+            provider: draft.provider,
+            sourceRecordId: draft.source_record_id,
+            error: error.message.slice(0, 500)
+          }
+        });
+        return sendError(res, 409, error.message);
+      }
+    });
 
   app.get("/api/product/integrations/callback/:provider", async (req, res) => {
       const { provider } = req.params;
@@ -3733,6 +4180,10 @@ function installProductRoutes(app, db, isProduction) {
         return sendError(res, 401, "Not authorized.");
       }
 
+      const expiredConfidencePulses = await database.prepare(`
+        DELETE FROM product_customer_confidence_pulses
+        WHERE expires_at <= CURRENT_TIMESTAMP
+      `).run();
       const configuredHubspots = await database.prepare(`
         SELECT h.workspace_id, h.access_token_cipher, h.refresh_token_cipher, h.token_expires_at,
           h.hubspot_onboarding_pipeline_id, h.hubspot_onboarding_stage_id,
@@ -3744,10 +4195,13 @@ function installProductRoutes(app, db, isProduction) {
           AND s.expires_at > CURRENT_TIMESTAMP AND s.plan IN ('growth', 'custom')
       `).all();
       let hubspotImportsCreated = 0;
+      let hubspotDraftsCreated = 0;
       let hubspotImportFailures = 0;
       for (const integration of configuredHubspots) {
         try {
-          hubspotImportsCreated += await pollHubSpotOnboarding(integration, req);
+          const result = await pollHubSpotOnboarding(integration, req);
+          hubspotImportsCreated += result.created;
+          hubspotDraftsCreated += result.draftsCreated;
         } catch (error) {
           hubspotImportFailures += 1;
           await database.prepare(`
@@ -3778,11 +4232,13 @@ function installProductRoutes(app, db, isProduction) {
           )
       `).all();
       let salesforceImportsCreated = 0;
+      let salesforceDraftsCreated = 0;
       let salesforceImportFailures = 0;
       for (const integration of configuredSalesforce) {
         try {
           const result = await pollSalesforceOnboarding(integration, req);
           salesforceImportsCreated += result.created;
+          salesforceDraftsCreated += result.draftsCreated;
           salesforceImportFailures += result.failed;
         } catch (error) {
           salesforceImportFailures += 1;
@@ -4463,11 +4919,14 @@ function installProductRoutes(app, db, isProduction) {
         actionFailures,
         remindersQueued: reminders.length + customerTaskReminders.length,
         hubspotImportsCreated,
+        hubspotDraftsCreated,
         hubspotImportFailures,
         salesforceImportsCreated,
+        salesforceDraftsCreated,
         salesforceImportFailures,
         engineeringIssuesCompleted,
-        engineeringIssueFailures
+        engineeringIssueFailures,
+        confidencePulsesDeleted: expiredConfidencePulses.changes
       });
     });
 
@@ -5486,7 +5945,10 @@ function installProductRoutes(app, db, isProduction) {
       customerName,
       customerOwnerName,
       customerOwnerEmail,
-      targetLaunchDate
+      targetLaunchDate,
+      baselineActorId: `user:${req.product.userId}`,
+      baselineActorEmail: req.product.email,
+      baselineIpAddress: req.ip
     });
     if (!creation.implementation) return sendError(res, 409, `${creation.error} Complete an implementation or upgrade the plan.`);
     const implementation = creation.implementation;
@@ -5685,6 +6147,7 @@ function installProductRoutes(app, db, isProduction) {
     if (!implementation) return sendError(res, 404, "Implementation not found.");
     const [
       steps,
+      taskDependencies,
       requirements,
       customerContacts,
       customerDelegations,
@@ -5697,7 +6160,9 @@ function installProductRoutes(app, db, isProduction) {
       timeEntries,
       financialPlan,
       timeTotals,
-      calendarEvents
+      calendarEvents,
+      dateBaseline,
+      shiftHistory
     ] = await Promise.all([
       database.prepare(`
         SELECT s.id, s.title, s.description, s.owner, s.position, s.status, s.updated_at, s.stage,
@@ -5734,6 +6199,13 @@ function installProductRoutes(app, db, isProduction) {
         WHERE s.implementation_id = $1
         ORDER BY s.position, s.id
       `).all(implementationId, req.product.workspaceId),
+      database.prepare(`
+        SELECT dependency.implementation_step_id, dependency.depends_on_step_id
+        FROM product_implementation_step_dependencies dependency
+        JOIN product_implementation_steps step
+          ON step.id = dependency.implementation_step_id
+        WHERE step.implementation_id = $1
+      `).all(implementationId),
       implementationRequirements(implementationId, req.product.workspaceId, implementation.template_id),
       database.prepare(`
         SELECT contact.id, contact.email, contact.display_name, contact.expires_at,
@@ -5831,15 +6303,39 @@ function installProductRoutes(app, db, isProduction) {
       hasFinancialProtection ? database.prepare(`
         SELECT COALESCE(SUM(minutes), 0) AS logged_minutes,
           COALESCE(SUM(minutes * internal_cost_rate_snapshot / 60.0)
-            FILTER (WHERE rate_snapshot_present), 0) AS delivery_cost
+            FILTER (WHERE rate_snapshot_present), 0) AS delivery_cost,
+          COALESCE(SUM(minutes) FILTER (WHERE NOT rate_snapshot_present), 0) AS unpriced_minutes
         FROM product_time_entries WHERE implementation_id = $1
-      `).get(implementationId) : Promise.resolve({ logged_minutes: 0, delivery_cost: 0 }),
+      `).get(implementationId) : Promise.resolve({
+        logged_minutes: 0, delivery_cost: 0, unpriced_minutes: 0
+      }),
       database.prepare(`
         SELECT id, title, start_at, end_at, event_type, external_url, created_at
         FROM product_calendar_events WHERE implementation_id = $1
         ORDER BY start_at, id
-      `).all(implementationId)
+      `).all(implementationId),
+      database.prepare(`
+        SELECT baseline_date, source, captured_at, source_audit_id
+        FROM product_implementation_date_baselines WHERE implementation_id = $1
+      `).get(implementationId),
+      database.prepare(`
+        SELECT COUNT(*)::int AS confirmed_shift_days,
+          COUNT(DISTINCT step_id)::int AS shifted_task_count,
+          MAX(shift_date)::text AS last_shift_date
+        FROM product_implementation_go_live_shifts WHERE implementation_id = $1
+      `).get(implementationId)
     ]);
+    const customerConfidencePulses = req.product.capabilities.manageImplementations
+      ? await database.prepare(`
+        SELECT contact.display_name AS contact_name, contact.email,
+          pulse.response, pulse.updated_at
+        FROM product_customer_confidence_pulses pulse
+        JOIN product_customer_contacts contact ON contact.id = pulse.contact_id
+        WHERE contact.implementation_id = $1
+          AND pulse.expires_at > CURRENT_TIMESTAMP
+        ORDER BY pulse.updated_at DESC, contact.id
+      `).all(implementationId)
+      : undefined;
     if (!req.product.planDetails.features.blockers) {
       for (const step of steps) {
         step.is_blocked = false;
@@ -5876,7 +6372,21 @@ function installProductRoutes(app, db, isProduction) {
         invoice_reference: "", margin_note: ""
         }
       } : {}),
-      calendarEvents
+      delayEconomics: calculateDelayEconomics({
+        baseline: dateBaseline,
+        targetLaunchDate: implementation.target_launch_date,
+        projectedGoLiveDate: implementation.projected_go_live_date,
+        shiftHistory,
+        tasks: steps,
+        dependencies: taskDependencies,
+        asOfDate: new Date().toISOString().slice(0, 10),
+        financialAvailable: hasFinancialProtection,
+        timeTotals
+      }),
+      calendarEvents,
+      ...(req.product.capabilities.manageImplementations
+        ? { customerConfidencePulses }
+        : {})
     });
     implementation.launchReadiness = assessLaunchReadiness({
       ...implementation,
@@ -6115,6 +6625,17 @@ function installProductRoutes(app, db, isProduction) {
         WHERE id = $1 AND workspace_id = $2 FOR UPDATE
       `).get(implementationId, req.product.workspaceId);
       if (!previous) return false;
+      if (!previous.target_launch_date && targetLaunchDate) {
+        await captureImplementationDateBaseline({
+          workspaceId: req.product.workspaceId,
+          implementationId,
+          date: targetLaunchDate,
+          source: "first_date_set",
+          actorId: `user:${req.product.userId}`,
+          actorEmail: req.product.email,
+          ipAddress: req.ip
+        });
+      }
       await database.prepare(`
         UPDATE product_implementations
         SET customer_owner_name = $1, customer_owner_email = $2, target_launch_date = $3
@@ -7544,6 +8065,13 @@ function installProductRoutes(app, db, isProduction) {
     if (!access) return sendError(res, 404, "Customer link not found or no longer available.");
     const { implementation, contact } = access;
     const implementationId = implementation.implementation_id || implementation.id;
+    const confidencePulse = access.kind === "contact"
+      ? await database.prepare(`
+        SELECT response, updated_at
+        FROM product_customer_confidence_pulses
+        WHERE contact_id = $1 AND expires_at > CURRENT_TIMESTAMP
+      `).get(contact.contact_id)
+      : null;
     const primaryContact = access.kind === "contact"
       && contact.contact_email.toLowerCase() === String(implementation.customer_owner_email || "").toLowerCase();
     const accessRole = access.kind === "delegate" ? "delegate" : primaryContact ? "primary" : "viewer";
@@ -7661,6 +8189,7 @@ function installProductRoutes(app, db, isProduction) {
       res.setHeader("Cache-Control", "no-store");
       return res.json({
         accessRole,
+        canShareConfidencePulse: false,
         customerName: implementation.customer_name,
         delegateName: access.delegation.delegate_name,
         stakeholderRole: access.delegation.stakeholder_role,
@@ -7739,11 +8268,14 @@ function installProductRoutes(app, db, isProduction) {
     return res.json({
       customerName: implementation.customer_name,
       accessRole,
+      canShareConfidencePulse: access.kind === "contact",
+      confidencePulse: confidencePulse || null,
       customerOwnerName: implementation.customer_owner_name,
       customerOwnerEmail: implementation.customer_owner_email,
       targetLaunchDate: implementation.target_launch_date,
       projectedGoLiveDate: implementationDate,
       goLiveShifts,
+      desiredOutcome: implementation.success_criteria,
       successCriteria: implementation.success_criteria,
       acceptanceStatus: implementation.acceptance_status,
       testPlan: implementation.test_plan,
@@ -7781,6 +8313,95 @@ function installProductRoutes(app, db, isProduction) {
         : null
     });
   });
+
+  app.post("/api/product/customer/:token/confidence-pulse", sameOrigin,
+    limitRequests("customer-confidence-pulse", 10, 15 * 60 * 1000, "Too many confidence pulse updates. Please wait before trying again."),
+    async (req, res) => {
+      const token = req.params.token;
+      const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+      const response = body.response;
+      if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) {
+        return sendError(res, 404, "Customer link not found.");
+      }
+      if (body.consent !== true) {
+        return sendError(res, 400, "Consent is required before sharing your optional response. Nothing was saved.");
+      }
+      if (!["on_track", "some_concerns", "unsure", "need_support"].includes(response)) {
+        return sendError(res, 400, "Choose one of the available confidence pulse responses.");
+      }
+      const access = await resolveCustomerAccess(token);
+      if (!access) return sendError(res, 404, "Customer link not found or no longer available.");
+      if (access.kind !== "contact") {
+        return sendError(res, 403, "Only a named customer contact can share a confidence pulse.");
+      }
+      const implementationId = access.contact.implementation_id;
+      const saved = await database.transaction(async () => {
+        const activeContact = await database.prepare(`
+          SELECT contact.id
+          FROM product_customer_contacts contact
+          JOIN product_implementations implementation
+            ON implementation.id = contact.implementation_id
+          JOIN product_workspace_subscriptions subscription
+            ON subscription.workspace_id = implementation.workspace_id
+          WHERE contact.id = $1 AND contact.implementation_id = $2
+            AND contact.token_hash = $3 AND contact.revoked_at IS NULL
+            AND contact.expires_at > CURRENT_TIMESTAMP
+            AND subscription.expires_at > CURRENT_TIMESTAMP
+            AND implementation.archived_at IS NULL
+          FOR UPDATE OF contact
+        `).get(access.contact.contact_id, implementationId, hashToken(token));
+        if (!activeContact) return null;
+        return database.prepare(`
+          INSERT INTO product_customer_confidence_pulses
+            (contact_id, response, consented_at, updated_at, expires_at)
+          VALUES ($1, $2, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+            CURRENT_TIMESTAMP + ($3::integer * INTERVAL '1 day'))
+          ON CONFLICT (contact_id) DO UPDATE SET
+            response = excluded.response,
+            consented_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP,
+            expires_at = CURRENT_TIMESTAMP + ($3::integer * INTERVAL '1 day')
+          RETURNING response, updated_at
+        `).get(activeContact.id, response, CUSTOMER_CONFIDENCE_PULSE_RETENTION_DAYS);
+      });
+      if (!saved) return sendError(res, 404, "Customer link not found or no longer available.");
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({ success: true, response: saved.response, updatedAt: saved.updated_at });
+    });
+
+  app.get("/api/product/customer/:token/confidence-pulse", async (req, res) => {
+    const token = req.params.token;
+    if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) {
+      return sendError(res, 404, "Customer link not found.");
+    }
+    const result = await database.prepare(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM product_customer_contacts contact
+        JOIN product_customer_confidence_pulses pulse ON pulse.contact_id = contact.id
+        WHERE contact.token_hash = $1
+      ) AS can_delete
+    `).get(hashToken(token));
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ canDelete: result.can_delete === true });
+  });
+
+  app.delete("/api/product/customer/:token/confidence-pulse", sameOrigin,
+    limitRequests("customer-confidence-pulse", 10, 15 * 60 * 1000, "Too many confidence pulse updates. Please wait before trying again."),
+    async (req, res) => {
+      const token = req.params.token;
+      if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) {
+        return sendError(res, 404, "Customer link not found.");
+      }
+      const removed = await database.prepare(`
+        DELETE FROM product_customer_confidence_pulses
+        WHERE contact_id = (
+          SELECT id FROM product_customer_contacts WHERE token_hash = $1
+        )
+      `).run(hashToken(token));
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({ success: true, deleted: removed.changes > 0 });
+    });
 
   app.post("/api/product/customer/:token/tasks/:stepId/csv", sameOrigin,
     limitRequests("customer-csv-validation", 5, 15 * 60 * 1000, "Too many CSV uploads. Please wait before trying again."),

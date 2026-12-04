@@ -16,15 +16,15 @@
       document.documentElement.classList.add("auth-session-checking");
     }
   </script>
-  <link rel="stylesheet" href="product.css">
+  <link rel="stylesheet" href="product.css?v=phase4">
   <script src="implementation-work-queue.js" defer></script>
   <script src="implementation-governance.js" defer></script>
   <script src="financial-operations.js" defer></script>
   <script src="operations-report.js?v=phase3" defer></script>
-  <script src="product-demo.js" defer></script>
+  <script src="product-demo.js?v=phase4" defer></script>
   <script src="relay-help.js" defer></script>
   <script src="relay-justonecx.js" defer></script>
-  <script src="product.js" defer></script>
+  <script src="product.js?v=phase4.1" defer></script>
 </head>
 <body class="product-page">
   <main id="demo-loading-screen" class="auth-screen demo-loading-screen" role="status" aria-live="polite">
@@ -280,7 +280,7 @@
             <h3 id="guide-delivery-title">Keep delivery details together</h3>
             <p>Inside an implementation, use <strong>Communication, approvals, and setup</strong> to plan customer updates and record setup progress. Custom workspaces include project budget caps, time tracking with timers and quick presets, and workspace-owner cost and bill rates. Each time entry keeps a rate snapshot so later rate changes do not rewrite history.</p>
             <p>Time entries, rates, budget caps, and margin reporting stay in the internal workspace. The login-less customer portal does not display these financial details.</p>
-            <p>Use <strong>Launch readiness and handoff</strong> to document success criteria, testing, training, go-live status, stakeholders, and risks. These are tracking tools: Relay does not generate invoices, collect payments, or automatically configure a customer's software.</p>
+            <p>Use <strong>Launch readiness and handoff</strong> to document the desired customer outcome, testing, training, go-live status, stakeholders, and risks. These are tracking tools: Relay does not generate invoices, collect payments, or automatically configure a customer's software.</p>
             <button class="button secondary" type="button" data-go="implementations">Open customer work</button>
           </section>
           <section class="panel guide-step" aria-labelledby="guide-monitor-title">
@@ -501,6 +501,14 @@
         <div class="panel" id="implementation-detail" hidden>
           <div class="panel-heading"><div><h2 id="implementation-detail-title">Implementation details</h2><p id="implementation-detail-subtitle"></p></div><div class="button-row"><button class="button secondary" id="archive-implementation" type="button" hidden>Archive</button><button class="text-button danger-text" id="delete-implementation" type="button" hidden>Permanently delete</button><button class="text-button" id="close-implementation" type="button">Close</button></div></div>
           <section class="budget-burn-panel" id="implementation-budget-burn" aria-label="Project budget burn" data-plan-feature="financialProtection" data-role-capability="viewFinancials" hidden></section>
+          <section class="delay-economics-panel" id="implementation-delay-economics" aria-labelledby="delay-economics-heading">
+            <div class="delay-economics-heading"><div><h3 id="delay-economics-heading">Schedule and delivery economics</h3><p>Recorded slippage and forecast-risk signals; not an estimate of lost contract value.</p></div></div>
+            <div class="delay-economics-grid" id="delay-economics-summary"></div>
+            <details class="delay-economics-sources">
+              <summary>Data sources and assumptions</summary>
+              <div id="delay-economics-source-details"></div>
+            </details>
+          </section>
           <section class="sample-story-card" id="sample-story-card" aria-labelledby="sample-story-title" hidden>
             <div class="sample-story-heading">
               <div><span class="sample-tag">FINTECH IMPLEMENTATION</span><h3 id="sample-story-title">Sampurna Commerce</h3><p class="sample-story-intro">GSTIN + KYC → WhatsApp callback → sandbox UAT → launch review. Pick a stage to inspect owners and next steps.</p></div>
@@ -833,7 +841,7 @@
                   <summary class="implementation-subsection-summary"><h4 id="launch-checklist-heading">Readiness checklist</h4><span class="implementation-subsection-toggle">Edit details</span></summary>
                   <form id="implementation-launch-readiness" class="implementation-form-group" data-role-capability="manageImplementations">
                   <div class="implementation-field-grid">
-                    <label class="implementation-field-wide">Success criteria<textarea id="launch-success-criteria" maxlength="4000" placeholder="What outcome proves the customer is ready?"></textarea></label>
+                    <label class="implementation-field-wide">Desired customer outcome<textarea id="launch-success-criteria" maxlength="4000" placeholder="What change or benefit should this customer achieve?"></textarea><small>Describe the intended outcome separately from the tasks. Task completion does not prove that the outcome was achieved.</small></label>
                     <label class="implementation-field-wide">Test and acceptance plan<textarea id="launch-test-plan" maxlength="4000" placeholder="Acceptance scenarios, test owner, and sign-off process"></textarea></label>
                     <label class="implementation-field-wide">Rollback plan<textarea id="launch-rollback-plan" maxlength="4000" placeholder="If launch fails, who acts and what is restored?"></textarea></label>
                     <label>Acceptance status<select id="launch-acceptance-status"><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="accepted">Accepted</option><option value="not_accepted">Not accepted</option></select></label>
@@ -848,6 +856,11 @@
                   </div>
                   </form>
                 </details>
+                <section id="customer-confidence-responses" class="implementation-subsection" data-role-capability="manageImplementations" hidden aria-labelledby="customer-confidence-responses-title">
+                  <h4 id="customer-confidence-responses-title">Customer confidence pulse</h4>
+                  <p class="implementation-group-description">A voluntary support signal—not a customer score, outcome measure, or task status. Responses are visible only to the responding contact and workspace admins/implementation managers, and are deleted after 90 days.</p>
+                  <div id="customer-confidence-response-list" class="list-stack" aria-live="polite"></div>
+                </section>
                 <details class="implementation-subsection" aria-labelledby="launch-stakeholders-heading">
                   <summary class="implementation-subsection-summary"><h4 id="launch-stakeholders-heading">Approvals and stakeholders</h4><span class="implementation-subsection-toggle">Edit details</span></summary>
                   <section class="implementation-form-group">
@@ -953,7 +966,7 @@
           <div id="integration-list" class="list-stack"></div>
           <section id="hubspot-handoff-panel" class="integration-handoff" hidden aria-labelledby="hubspot-handoff-title">
             <h3 id="hubspot-handoff-title">Start onboarding from HubSpot Closed Won</h3>
-            <p>Select the exact sales pipeline, its Closed Won stage, and a Relay template. Relay checks for matching deals every five minutes and creates one implementation per deal. Customer portal invitations are staged for workspace-admin review before any email is sent.</p>
+            <p>Select the exact sales pipeline, its Closed Won stage, and a Relay template. Outside the controlled review pilot, matching deals can create one implementation per deal. In pilot workspaces, Relay saves a draft for review before creating customer work. Customer invitations always require separate workspace-admin approval before email is sent.</p>
             <form id="hubspot-handoff-form" class="inline-form vertical">
               <div class="field"><label for="hubspot-pipeline">HubSpot pipeline</label><select id="hubspot-pipeline" required></select></div>
               <div class="field"><label for="hubspot-stage">Closed Won stage</label><select id="hubspot-stage" required></select></div>
@@ -964,7 +977,7 @@
           </section>
           <section id="salesforce-sku-panel" class="integration-handoff" data-plan-feature="enterpriseIntegrations" data-role-capability="administerWorkspace" hidden aria-labelledby="salesforce-sku-title">
             <h3 id="salesforce-sku-title">Start onboarding from Salesforce Closed Won opportunities</h3>
-            <p>Relay checks newly won opportunities every five minutes and combines the Relay templates mapped to each product SKU. Name-based matches are suggestions only; save mappings you have reviewed. Existing opportunities are not bulk-imported, and imported customer invitations wait for workspace-admin approval.</p>
+            <p>Relay checks newly won opportunities every five minutes and combines the Relay templates mapped to each product SKU. Name-based matches are suggestions only; save mappings you have reviewed. Existing opportunities are not bulk-imported. In controlled review-pilot workspaces, each import is a draft that requires approval before customer work is created; invitations always require separate approval before email is sent.</p>
             <p id="salesforce-sync-status" class="muted" role="status" aria-live="polite"></p>
             <div id="salesforce-import-errors" class="list-stack"></div>
             <form id="salesforce-sku-form" class="inline-form vertical">
@@ -972,6 +985,15 @@
               <button class="button secondary" type="submit">Save SKU mappings</button>
               <p id="salesforce-sku-status" class="status" role="status" aria-live="polite"></p>
             </form>
+          </section>
+          <section class="integration-handoff" id="crm-import-review-panel" data-role-capability="administerWorkspace" hidden aria-labelledby="crm-import-review-title">
+            <div class="panel-heading">
+              <div><h3 id="crm-import-review-title">CRM import drafts</h3>
+                <p id="crm-import-review-status">Review the source CRM facts and template before activating customer work. Rejecting a draft does not change existing implementations. Customer invitations require separate approval.</p>
+              </div>
+              <button class="button secondary" id="refresh-crm-import-drafts" type="button">Refresh drafts</button>
+            </div>
+            <div id="crm-import-draft-list" class="list-stack" role="log" aria-live="polite"></div>
           </section>
           <section id="jira-settings-panel" class="integration-handoff" data-plan-feature="enterpriseIntegrations" data-role-capability="administerWorkspace" hidden aria-labelledby="jira-settings-title">
             <h3 id="jira-settings-title">Connect Jira Cloud</h3>

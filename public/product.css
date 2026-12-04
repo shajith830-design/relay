@@ -878,6 +878,18 @@ html.auth-session-checking #session-loading-screen { display: grid; }
 .budget-burn-fill.warning { background: #d97706; }
 .budget-burn-fill.danger { background: #dc2626; }
 .budget-burn-description { color: var(--muted); font-size: 10px; }
+.delay-economics-panel { display: grid; gap: 12px; margin: 0 0 16px; border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--surface); }
+.delay-economics-heading h3 { margin: 0; font-size: 15px; }
+.delay-economics-heading p, .delay-economics-sources p { margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.delay-economics-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.delay-economics-item { min-width: 0; border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
+.delay-economics-item span { display: block; color: var(--muted); font-size: 10px; font-weight: 700; }
+.delay-economics-item strong { display: block; margin-top: 5px; font-size: 14px; }
+.delay-economics-item small { display: block; margin-top: 4px; color: var(--ink-subtle); font-size: 10px; line-height: 1.45; }
+.delay-economics-sources { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.delay-economics-sources > summary { color: var(--ink-subtle); font-size: 11px; font-weight: 700; cursor: pointer; }
+.delay-economics-sources > div { display: grid; gap: 5px; margin-top: 8px; }
+@media (max-width: 700px) { .delay-economics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .task-engineering-details { grid-column: 2 / -1; min-width: 0; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--surface-muted); }
 .task-engineering-details > summary { padding: 9px 11px; color: var(--ink-subtle); font-size: 11px; font-weight: 700; cursor: pointer; }
 .task-engineering-controls { display: grid; gap: 8px; padding: 10px; border-top: 1px solid var(--line-soft); }
@@ -1016,6 +1028,21 @@ html.auth-session-checking #session-loading-screen { display: grid; }
 }
 .customer-csv { display: grid; gap: 10px; margin: 14px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
 .customer-csv h3, .customer-csv p { margin: 0; }
+.customer-outcome { margin: 18px 0; border-left: 3px solid var(--blue); padding: 14px 16px; background: var(--surface-muted); }
+.customer-outcome .eyebrow { margin: 0 0 5px; color: var(--blue); font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.customer-outcome h3 { margin: 0; font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+.customer-outcome p:last-child { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.customer-confidence-pulse { margin: 18px 0; border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: var(--surface-muted); }
+.customer-confidence-pulse h3 { margin: 0 0 6px; font-size: 16px; }
+.customer-confidence-pulse > p { margin: 0 0 12px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.customer-confidence-pulse fieldset { display: grid; gap: 9px; margin: 0 0 12px; border: 0; padding: 0; }
+.customer-confidence-pulse legend { margin-bottom: 8px; font-size: 12px; font-weight: 700; }
+.customer-confidence-pulse .check-field { align-items: flex-start; cursor: pointer; }
+.customer-confidence-pulse .button { min-height: 40px; margin: 10px 8px 0 0; }
+.customer-confidence-pulse .status { min-height: 1em; margin: 8px 0 0; }
+.customer-confidence-recovery { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px; }
+.customer-confidence-recovery h3 { margin: 0 0 6px; font-size: 15px; }
+.customer-confidence-recovery p { font-size: 12px; line-height: 1.5; }
 .customer-csv-mapping { display: grid; gap: 10px; }
 .customer-csv-mapping label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .customer-csv-mapping select { width: 100%; }
