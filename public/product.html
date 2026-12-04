@@ -211,7 +211,13 @@
           </div>
           <div id="operations-report-metrics" class="metric-grid" aria-live="polite"></div>
           <div id="operations-report-attention" class="list-stack"></div>
+          <div id="operations-baseline" class="operations-baseline" hidden>
+            <div class="operations-baseline-heading"><strong>Baseline comparison</strong><button class="text-button" id="clear-operations-baseline" type="button">Clear baseline</button></div>
+            <div id="operations-baseline-results" class="operations-baseline-results"></div>
+            <small id="operations-baseline-captured-at" class="muted"></small>
+          </div>
           <div class="button-row">
+            <button class="button secondary" id="save-operations-baseline" type="button" data-role-capability="administerWorkspace">Save this snapshot as baseline</button>
             <button class="button secondary" id="share-operations-report" type="button" data-role-capability="administerWorkspace">Prepare Slack report for approval</button>
             <p id="operations-report-status" class="status" role="status" aria-live="polite"></p>
           </div>

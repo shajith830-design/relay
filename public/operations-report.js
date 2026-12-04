@@ -50,5 +50,24 @@
     return { generatedAt: date, metrics, attention, shareText };
   }
 
-  return { buildOperationsReport };
+  function compareOperationsBaseline(currentMetrics, baselineMetrics) {
+    if (!currentMetrics || !baselineMetrics) return [];
+    const labels = {
+      activeImplementations: "Active implementations",
+      openTasks: "Open tasks",
+      blockedTasks: "Blocked tasks",
+      overdueTasks: "Overdue tasks",
+      implementationsMissingInputs: "Missing required information",
+      pendingApprovals: "Actions awaiting review",
+      failedSyncs: "Integration sync failures",
+      failedDeliveries: "Notification delivery failures"
+    };
+    return Object.entries(labels).map(([key, label]) => {
+      const current = count(currentMetrics[key]);
+      const baseline = count(baselineMetrics[key]);
+      return { key, label, baseline, current, change: current - baseline };
+    });
+  }
+
+  return { buildOperationsReport, compareOperationsBaseline };
 });

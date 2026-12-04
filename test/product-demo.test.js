@@ -438,6 +438,16 @@ test("starting an implementation requires only its company and template", () => 
   assert.match(productScript, /Confirm and start/);
 });
 
+test("operations snapshots support a workspace-local baseline comparison", () => {
+  const publicDir = path.join(__dirname, "..", "public");
+  const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
+  const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
+  assert.match(productHtml, /id="save-operations-baseline"/);
+  assert.match(productHtml, /id="operations-baseline-results"/);
+  assert.match(productScript, /relay-operations-baseline:/);
+  assert.match(productScript, /compareOperationsBaseline/);
+});
+
 test("marketing pages expose the sample demo and disclose current product boundaries", () => {
   const publicDir = path.join(__dirname, "..", "public");
   const homePage = readFileSync(path.join(publicDir, "index.html"), "utf8");

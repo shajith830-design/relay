@@ -1309,6 +1309,37 @@ function renderOperationsReport() {
   share.disabled = isWorkspaceDemo;
   share.textContent = isWorkspaceDemo ? "Sample only · sharing disabled" : "Prepare Slack report for approval";
   share.title = isWorkspaceDemo ? "Sample data is not connected to Slack." : "";
+  const baseline = readOperationsBaseline();
+  const baselinePanel = document.getElementById("operations-baseline");
+  if (baseline) {
+    const comparison = window.RelayOperationsReport.compareOperationsBaseline(report.metrics, baseline.metrics);
+    document.getElementById("operations-baseline-results").innerHTML = comparison.map((item) => {
+      const direction = item.change > 0 ? "up" : item.change < 0 ? "down" : "same";
+      const change = item.change > 0 ? `+${item.change}` : item.change < 0 ? `${item.change}` : "0";
+      return `<article class="operations-baseline-result" data-direction="${direction}">
+        <span>${escapeHtml(item.label)}</span><strong>${change} vs baseline</strong>
+      </article>`;
+    }).join("");
+    document.getElementById("operations-baseline-captured-at").textContent =
+      `Baseline saved ${new Date(baseline.capturedAt).toLocaleString()}.`;
+    baselinePanel.hidden = false;
+  } else {
+    baselinePanel.hidden = true;
+  }
+}
+
+function operationsBaselineKey() {
+  const workspaceId = Number(state.data?.workspace?.id || 0);
+  return `relay-operations-baseline:${workspaceId || "demo"}`;
+}
+
+function readOperationsBaseline() {
+  try {
+    const baseline = JSON.parse(localStorage.getItem(operationsBaselineKey()));
+    return baseline && baseline.metrics && baseline.capturedAt ? baseline : null;
+  } catch {
+    return null;
+  }
 }
 
 async function loadOperationsReport() {
@@ -3519,6 +3550,29 @@ document.getElementById("slack-test-alert").addEventListener("click", async (eve
 
 document.getElementById("refresh-operations-report").addEventListener("click", () => {
   loadOperationsReport();
+});
+document.getElementById("save-operations-baseline").addEventListener("click", () => {
+  if (!state.operationsReport) {
+    document.getElementById("operations-report-status").textContent = "Refresh the operations report before saving a baseline.";
+    return;
+  }
+  const status = document.getElementById("operations-report-status");
+  try {
+    window.localStorage.setItem(operationsBaselineKey(), JSON.stringify({
+      capturedAt: new Date().toISOString(),
+      metrics: state.operationsReport.metrics
+    }));
+    status.textContent = "This snapshot is now the baseline for this workspace.";
+  } catch {
+    status.textContent = "The baseline could not be saved in this browser.";
+    return;
+  }
+  renderOperationsReport();
+});
+document.getElementById("clear-operations-baseline").addEventListener("click", () => {
+  localStorage.removeItem(operationsBaselineKey());
+  document.getElementById("operations-report-status").textContent = "Operations baseline cleared.";
+  renderOperationsReport();
 });
 document.getElementById("share-operations-report").addEventListener("click", async (event) => {
   const button = event.currentTarget;

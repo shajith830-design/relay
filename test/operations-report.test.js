@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { buildOperationsReport } = require("../public/operations-report");
+const { buildOperationsReport, compareOperationsBaseline } = require("../public/operations-report");
 
 test("operations report counts recorded risks and prepares a privacy-safe aggregate summary", () => {
   const report = buildOperationsReport({
@@ -48,4 +48,16 @@ test("operations report pluralizes failed notification deliveries correctly", ()
   const report = buildOperationsReport({ failedDeliveries: 2 }, "2026-12-01T10:00:00Z");
 
   assert.match(report.attention.join(" "), /2 notification deliveries need review/);
+});
+
+test("operations baseline compares only recorded aggregate metrics", () => {
+  const comparison = compareOperationsBaseline(
+    { openTasks: 12, blockedTasks: 2, overdueTasks: 1 },
+    { openTasks: 10, blockedTasks: 4, overdueTasks: 1 }
+  );
+  const openTasks = comparison.find((item) => item.key === "openTasks");
+  const blockedTasks = comparison.find((item) => item.key === "blockedTasks");
+  assert.equal(openTasks.change, 2);
+  assert.equal(blockedTasks.change, -2);
+  assert.doesNotMatch(comparison.map((item) => item.label).join(" "), /customer name|password|token/i);
 });
