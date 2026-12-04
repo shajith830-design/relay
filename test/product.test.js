@@ -1042,7 +1042,7 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   const implementationId = start.data.implementation.id;
   assert.equal(start.data.customerPortalToken, undefined);
   const engineeringTask = await testQuery(`
-    SELECT id, title, status FROM product_implementation_steps
+    SELECT id, title, status, assignee_user_id, due_at FROM product_implementation_steps
     WHERE implementation_id = $1 AND status != 'done'
     ORDER BY position, id LIMIT 1
   `, [implementationId]);
@@ -1086,6 +1086,51 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   `, [ownerAccount.workspace.id]);
   assert.equal(rayUpdateAudit.rows[0].diff.explicitUserInstruction, true);
   assert.equal(rayUpdateAudit.rows[0].diff.taskId, engineeringTask.rows[0].id);
+  const requestedAssigneeEmail = Number(engineeringTask.rows[0].assignee_user_id) === Number(teammateId)
+    ? ownerAccount.user.email : "teammate@relaytest.example";
+  const assignRayTask = await request("/api/product/help-chat", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { message: `Assign task "${engineeringTask.rows[0].title}" to "${requestedAssigneeEmail}"` }
+  });
+  assert.equal(assignRayTask.response.status, 200);
+  assert.match(assignRayTask.data.message.content, /Done\. I assigned/);
+  const assignedRayTask = await testQuery(`
+    SELECT step.assignee_user_id, users.email
+    FROM product_implementation_steps step
+    LEFT JOIN product_users users ON users.id = step.assignee_user_id
+    WHERE step.id = $1
+  `, [engineeringTask.rows[0].id]);
+  assert.equal(assignedRayTask.rows[0].email, requestedAssigneeEmail);
+  const originalRayDueDate = engineeringTask.rows[0].due_at || "";
+  const requestedRayDueDate = "2027-02-14";
+  const setRayTaskDueDate = await request("/api/product/help-chat", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { message: `Set due date for task "${engineeringTask.rows[0].title}" to ${requestedRayDueDate}` }
+  });
+  assert.equal(setRayTaskDueDate.response.status, 200);
+  assert.match(setRayTaskDueDate.data.message.content, /Done\. I set/);
+  const rayDueDate = await testQuery(
+    "SELECT due_at FROM product_implementation_steps WHERE id = $1",
+    [engineeringTask.rows[0].id]
+  );
+  assert.equal(rayDueDate.rows[0].due_at, requestedRayDueDate);
+  const invalidRayDueDate = await request("/api/product/help-chat", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { message: `Set due date for task "${engineeringTask.rows[0].title}" to 2026-02-30` }
+  });
+  assert.equal(invalidRayDueDate.response.status, 200);
+  assert.match(invalidRayDueDate.data.message.content, /real calendar date/);
+  const restoreRayDueDate = await request("/api/product/help-chat", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: originalRayDueDate
+      ? { message: `Set due date for task "${engineeringTask.rows[0].title}" to ${originalRayDueDate}` }
+      : { message: `Clear due date for task "${engineeringTask.rows[0].title}"` }
+  });
+  assert.equal(restoreRayDueDate.response.status, 200);
   const reupdatedRayTask = await testQuery(
     "SELECT status FROM product_implementation_steps WHERE id = $1",
     [engineeringTask.rows[0].id]

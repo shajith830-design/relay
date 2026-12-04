@@ -1012,7 +1012,7 @@
       if (response.action) {
         return request(`/api/product/implementations/${response.action.implementationId}/steps/${response.action.taskId}`, {
           method: "PATCH",
-          body: { status: response.action.requestedStatus }
+          body: response.action.patch || { status: response.action.requestedStatus }
         }).then(saveResponse);
       }
       return Promise.resolve(saveResponse());

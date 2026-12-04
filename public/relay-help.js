@@ -34,11 +34,46 @@ function parseRayTaskStatusCommand(message) {
   return null;
 }
 
+function parseRayTaskCommand(message) {
+  const text = String(message || "").trim();
+  const statusCommand = parseRayTaskStatusCommand(text);
+  if (statusCommand) return { type: "status", ...statusCommand };
+
+  const assignment = text.match(
+    /^(?:please\s+)?assign\s+(?:the\s+)?task\s+["“]([^"”]{1,160})["”]\s+to\s+["“]([^"”]{1,160})["”][.!?]?$/i
+  );
+  if (assignment) {
+    return { type: "assignee", taskTitle: assignment[1].trim(), assignee: assignment[2].trim() };
+  }
+
+  const dueDate = text.match(
+    /^(?:please\s+)?(?:set|change|update)\s+(?:the\s+)?due\s+date\s+for\s+(?:task\s+)?["“]([^"”]{1,160})["”]\s+to\s+(\d{4}-\d{2}-\d{2})[.!?]?$/i
+  );
+  if (dueDate) {
+    return { type: "due_date", taskTitle: dueDate[1].trim(), dueAt: dueDate[2] };
+  }
+
+  const clearDueDate = text.match(
+    /^(?:please\s+)?clear\s+(?:the\s+)?due\s+date\s+for\s+(?:task\s+)?["“]([^"”]{1,160})["”][.!?]?$/i
+  );
+  if (clearDueDate) return { type: "due_date", taskTitle: clearDueDate[1].trim(), dueAt: "" };
+
+  return null;
+}
+
 function looksLikeRayTaskStatusCommand(message) {
   const question = String(message || "").toLocaleLowerCase();
   return /\b(?:mark|set|change|update|complete|finish)\b/.test(question)
     && /\b(?:task|step)\b/.test(question)
     && /\b(?:not started|in progress|done|complete|completed)\b/.test(question);
+}
+
+function looksLikeRayTaskCommand(message) {
+  const question = String(message || "").toLocaleLowerCase();
+  return looksLikeRayTaskStatusCommand(question)
+    || (/\bassign\b/.test(question) && /\btask\b/.test(question))
+    || (/\b(?:set|change|update|clear)\b/.test(question)
+      && /\bdue date\b/.test(question) && /\btask\b/.test(question));
 }
 
 function relayWorkspaceContextReply(question, context) {
@@ -400,16 +435,18 @@ function relayHelpReply(message, workspaceContext) {
     return "Open Process map; Relay selects your current map automatically. Add steps with instructions and responsible roles, run the check, then choose Create template. The progress steps at the top are clickable, and optional timing, prerequisites, and customer visibility are under More options.";
   }
   if (/(what can you do|what can you help|who are you|what is relay|what does relay|can you help me|help me get started|^help$)/.test(question)) {
-    return "I’m Ray, Relay’s built-in product guide. I can answer Relay workflow questions, review workspace tasks and next steps, and apply a safe task-status update when you provide the exact quoted title and status. External messages and provider updates stay behind Relay’s admin approval flow. What are you trying to do?";
+    return "I’m Ray, Relay’s local product agent. I can answer Relay workflow questions, review workspace status and tasks, and apply explicitly requested task status, assignment, or due-date changes when you provide the exact task title. I follow your workspace permissions and audit changes. I don’t autonomously send customer messages, perform provider actions, change financial records, approve external actions, or delete records. What are you trying to do?";
   }
-  return "I don’t have a matching built-in answer yet, and I don’t want to guess. Tell me what you’re trying to do and which Relay section or button you’re looking at. I can guide you through process maps, templates, customer work, customer information, team settings, plans, and supported deletion steps. I only apply a task-status update when you give the exact quoted title and status, and I won’t contact customers or external providers. For account-specific or billing help, contact Relay support.";
+  return "I don’t have a matching built-in answer yet, and I don’t want to guess. Tell me what you’re trying to do and which Relay section or button you’re looking at. I can guide you through process maps, templates, customer work, customer information, team settings, plans, and supported deletion steps. I only change a task when you give an exact quoted title and explicit status, teammate email, or due date. I won’t autonomously contact customers or external providers, change financial records, approve external actions, or delete records. For account-specific or billing help, contact Relay support.";
 }
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     looksLikeRayTaskStatusCommand,
+    looksLikeRayTaskCommand,
     getRayWorkspaceTaskMode,
     parseRayTaskStatusCommand,
+    parseRayTaskCommand,
     relayHelpReply,
     relayWorkspaceContextReply,
     requiresWorkspaceContext
@@ -417,6 +454,8 @@ if (typeof module !== "undefined" && module.exports) {
 }
 if (typeof window !== "undefined") {
   window.parseRayTaskStatusCommand = parseRayTaskStatusCommand;
+  window.parseRayTaskCommand = parseRayTaskCommand;
+  window.looksLikeRayTaskCommand = looksLikeRayTaskCommand;
   window.getRayWorkspaceTaskMode = getRayWorkspaceTaskMode;
   window.looksLikeRayTaskStatusCommand = looksLikeRayTaskStatusCommand;
   window.relayHelpReply = relayHelpReply;

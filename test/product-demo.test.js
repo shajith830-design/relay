@@ -187,6 +187,41 @@ test("sample Ray applies exact task updates automatically and only to local samp
   assert.equal(implementation.implementation.steps.find((step) => step.id === action.taskId).status, "in_progress");
 });
 
+test("sample Ray applies only the requested task assignment or due-date field", async () => {
+  const { adapter } = makeDemoAdapter(new Map(), {
+    rayResponse: (message) => ({
+      answer: "Done. Updated the sample task.",
+      action: {
+        implementationId: 9040,
+        taskId: 9053,
+        patch: message.startsWith("assign")
+          ? { assigneeUserId: 9002 }
+          : { dueAt: "2027-02-14" }
+      }
+    })
+  });
+  const original = (await adapter.request("/api/product/implementations/9040"))
+    .implementation.steps.find((step) => step.id === 9053);
+  await adapter.request("/api/product/help-chat", {
+    method: "POST",
+    body: { message: 'assign task “Review the production cutover plan” to “rohan.mehta@demo.invalid”' }
+  });
+  let updated = (await adapter.request("/api/product/implementations/9040"))
+    .implementation.steps.find((step) => step.id === 9053);
+  assert.equal(updated.assignee_user_id, 9002);
+  assert.equal(updated.status, original.status);
+  assert.equal(updated.due_at, original.due_at);
+
+  await adapter.request("/api/product/help-chat", {
+    method: "POST",
+    body: { message: 'Set due date for task “Review the production cutover plan” to 2027-02-14' }
+  });
+  updated = (await adapter.request("/api/product/implementations/9040"))
+    .implementation.steps.find((step) => step.id === 9053);
+  assert.equal(updated.assignee_user_id, 9002);
+  assert.equal(updated.due_at, "2027-02-14");
+});
+
 test("financial read routes require a session without requiring an Origin header", () => {
   for (const routePath of [
     "/api/product/analytics/portfolio-margins",

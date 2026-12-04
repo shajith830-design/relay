@@ -301,7 +301,7 @@
           <section class="panel guide-step" aria-labelledby="guide-help-title">
             <p class="guide-step-label">Any time</p>
             <h3 id="guide-help-title">Ask Ray when you need a pointer</h3>
-            <p>Open Ray from the button in the lower corner to review workspace status, find blocked or overdue tasks, and get prioritized next steps. When you give an exact quoted task title and status, Ray can apply that internal update automatically; blocked, prerequisite-dependent, or change-order-locked tasks are protected, and updates are audited. External messages and provider updates still require admin approval. Ray uses Relay-local tools and built-in guidance, not an external AI service.</p>
+            <p>Open Ray from the button in the lower corner to review workspace status, find blocked or overdue tasks, and get prioritized next steps. Give an exact quoted task title to set its status, assign it to a teammate by exact email, or set/clear its due date. These explicit internal changes are audited; blocked, prerequisite-dependent, and change-order-locked status changes are protected. Ray uses Relay-local rules and tools, not an external AI service; customer messages, provider actions, financial changes, approvals, and destructive actions are not autonomous.</p>
             <p>For account-specific issues, contact Relay support. Never paste passwords, access tokens, or customer secrets into Ray or a customer-information request.</p>
           </section>
         </div>
@@ -1187,14 +1187,14 @@
           <div class="help-brand"><img class="ray-logo" src="assets/Ray%20Robot%20Mascot%20Logo%20%281%29.png" alt=""><span><p class="eyebrow">Your Relay guide</p><h2 id="help-title">Ask Ray</h2></span></div>
           <button class="help-icon-button" id="help-close" type="button" aria-label="Close Ray">×</button>
         </header>
-        <p class="help-privacy-note" id="help-privacy-note">Ray uses Relay-local workspace tools and built-in guidance; no external AI service is used. It can apply an explicitly requested task-status update when the exact title is quoted and the change is safe; updates are audited. Blocked, prerequisite-dependent, and pending change-order tasks cannot be completed automatically. External messages and provider updates remain behind Relay’s admin approval flow. Your conversation is saved to your Relay account until you clear it. Don’t share passwords or secrets.</p>
+        <p class="help-privacy-note" id="help-privacy-note">Ray uses Relay-local rules, workspace tools, and built-in guidance; no external AI service is used. It can apply explicitly requested task status, assignment, and due-date changes when the exact title is quoted; changes are audited. Blocked, prerequisite-dependent, and pending change-order tasks cannot be completed automatically. Customer messages, provider actions, financial changes, approvals, and destructive actions are not autonomous. Your conversation is saved to your Relay account until you clear it. Don’t share passwords or secrets.</p>
         <div class="help-messages" id="help-messages" role="log" aria-live="polite" aria-relevant="additions text">
           <p class="help-empty">Hi! I can explain Relay’s features and guide you through using them. What would you like help with?</p>
         </div>
         <p class="help-status" id="help-status" role="status" aria-live="polite"></p>
         <form class="help-form" id="help-form">
           <label class="help-sr-only" for="help-input">Ask Ray a question about Relay</label>
-          <textarea id="help-input" maxlength="1200" rows="2" placeholder="Ask what to do next, or update an exact task title..." required></textarea>
+          <textarea id="help-input" maxlength="1200" rows="2" placeholder="Ask what to do next, assign a task, or change its status or due date..." required></textarea>
           <button class="button primary" id="help-send" type="submit">Send</button>
         </form>
         <button class="text-button help-clear" id="help-clear" type="button">Clear my help history</button>

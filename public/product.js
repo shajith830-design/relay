@@ -667,7 +667,7 @@ function renderHelpMessages() {
   if (!state.helpMessages.length) {
     const empty = document.createElement("p");
     empty.className = "help-empty";
-    empty.textContent = "Hi! I’m Ray. I can answer Relay questions, review workspace tasks, and prepare status changes for your confirmation. What would you like help with?";
+    empty.textContent = "Hi! I’m Ray. I can answer Relay questions, review workspace tasks, and make explicitly requested task status, assignment, or due-date changes. What would you like help with?";
     container.append(empty);
     return;
   }
@@ -692,10 +692,10 @@ function renderHelpMessages() {
 }
 
 function rayDemoAgentResponse(message) {
-  const command = window.parseRayTaskStatusCommand(message);
-  if (window.looksLikeRayTaskStatusCommand(message) && !command) {
+  const command = window.parseRayTaskCommand(message);
+  if (window.looksLikeRayTaskCommand(message) && !command) {
     return {
-      answer: "I can update a task only when you give its exact title in quotation marks. For example: mark task “Configure sandbox” as done."
+      answer: "I can change a task only when you give its exact title in quotation marks and the required value. For example: mark task “Configure sandbox” as done; assign task “Configure sandbox” to “teammate@example.com”; or set due date for task “Configure sandbox” to 2026-12-10."
     };
   }
   if (command) {
@@ -707,17 +707,43 @@ function rayDemoAgentResponse(message) {
     if (!matches.length) return { answer: `I could not find an active sample task with the exact title “${command.taskTitle}”. Check the task title and try again; I have not changed anything.` };
     if (matches.length > 1) return { answer: `I found multiple sample tasks titled “${command.taskTitle}”. Tell me which customer’s task you mean; I have not changed anything.` };
     const { implementation, task } = matches[0];
-    if (task.status === command.status) return { answer: `“${task.title}” is already ${command.status.replaceAll("_", " ")}. I have not changed anything.` };
-    if (command.status === "done" && (task.is_blocked || task.waiting_on || task.waiting)) {
-      return { answer: `“${task.title}” is blocked or waiting on a prerequisite. Resolve that in the sample workspace before marking it done.` };
+    if (command.type === "status") {
+      if (task.status === command.status) return { answer: `“${task.title}” is already ${command.status.replaceAll("_", " ")}. I have not changed anything.` };
+      if (command.status === "done" && (task.is_blocked || task.waiting_on || task.waiting)) {
+        return { answer: `“${task.title}” is blocked or waiting on a prerequisite. Resolve that in the sample workspace before marking it done.` };
+      }
+    } else if (command.type === "assignee") {
+      const member = (state.data.members || []).find((item) =>
+        String(item.email || "").toLocaleLowerCase() === command.assignee.toLocaleLowerCase()
+      );
+      if (!member) return { answer: `“${command.assignee}” is not a member of this sample workspace. Use a teammate’s exact email address.` };
+      if (Number(task.assignee_user_id) === Number(member.id)) {
+        return { answer: `“${task.title}” is already assigned to ${member.email}. I have not changed anything.` };
+      }
+      command.assigneeUserId = member.id;
+      command.assigneeEmail = member.email;
+    } else if (command.type === "due_date") {
+      if (command.dueAt && (!Number.isFinite(Date.parse(`${command.dueAt}T00:00:00Z`))
+        || new Date(`${command.dueAt}T00:00:00Z`).toISOString().slice(0, 10) !== command.dueAt)) {
+        return { answer: "Use a real calendar date in YYYY-MM-DD format for the due date." };
+      }
+      if ((task.due_at || "") === command.dueAt) {
+        return { answer: `“${task.title}” already has that due date. I have not changed anything.` };
+      }
     }
     const action = {
       implementationId: implementation.id,
       taskId: task.id,
-      requestedStatus: command.status
+      patch: command.type === "status" ? { status: command.status }
+        : command.type === "assignee" ? { assigneeUserId: command.assigneeUserId }
+          : { dueAt: command.dueAt }
     };
+    const changeDescription = command.type === "status"
+      ? `from ${task.status.replaceAll("_", " ")} to ${command.status.replaceAll("_", " ")}`
+      : command.type === "assignee" ? `to ${command.assigneeEmail}`
+        : command.dueAt ? `with due date ${command.dueAt}` : "with no due date";
     return {
-      answer: `Done. I changed “${task.title}” for ${implementation.customer_name} from ${task.status.replaceAll("_", " ")} to ${command.status.replaceAll("_", " ")} in this local sample, as requested. No customer or external provider was contacted.`,
+      answer: `Done. I updated “${task.title}” for ${implementation.customer_name} ${changeDescription} in this local sample, as requested. No customer or external provider was contacted.`,
       action
     };
   }
@@ -4141,7 +4167,7 @@ document.getElementById("help-form").addEventListener("submit", async (event) =>
     input.value = "";
     status.textContent = "";
     renderHelpMessages();
-    if (window.parseRayTaskStatusCommand(message) && result.message.content.startsWith("Done.")) {
+    if (window.parseRayTaskCommand(message) && result.message.content.startsWith("Done.")) {
       await loadWorkspace();
     }
   } catch (error) {

@@ -6,6 +6,8 @@ const {
   looksLikeRayTaskStatusCommand,
   getRayWorkspaceTaskMode,
   parseRayTaskStatusCommand,
+  parseRayTaskCommand,
+  looksLikeRayTaskCommand,
   relayHelpReply,
   requiresWorkspaceContext
 } = require("../public/relay-help");
@@ -147,6 +149,8 @@ test("Ray explains what Relay features are for, not only how to configure them",
 });
 
 test("Ray stays within Relay and handles unsafe or unsupported questions clearly", () => {
+  assert.match(relayHelpReply("What can you do?"), /local product agent.*workspace status and tasks.*task status, assignment, or due-date changes/i);
+  assert.match(relayHelpReply("What can you do?"), /don’t autonomously send customer messages.*financial records.*delete records/i);
   assert.match(relayHelpReply("What is the capital of France?"), /don’t have a matching built-in answer yet.*don’t want to guess/i);
   assert.match(relayHelpReply("What is a model?"), /don’t have a matching built-in answer yet/i);
   assert.match(relayHelpReply("How do I configure an unsupported feature?"), /which Relay section or button.*contact Relay support/i);
@@ -231,4 +235,25 @@ test("Ray accepts only explicit, quoted task-status instructions for updates", (
   );
   assert.equal(parseRayTaskStatusCommand("Mark the first task as done"), null);
   assert.equal(looksLikeRayTaskStatusCommand("Mark the first task as done"), true);
+});
+
+test("Ray parses narrowly scoped task assignment and due-date commands", () => {
+  assert.deepEqual(
+    parseRayTaskCommand('Assign task “Configure sandbox” to “teammate@relay.example”.'),
+    {
+      type: "assignee",
+      taskTitle: "Configure sandbox",
+      assignee: "teammate@relay.example"
+    }
+  );
+  assert.deepEqual(
+    parseRayTaskCommand('Set due date for task “Review sandbox” to 2026-12-10'),
+    { type: "due_date", taskTitle: "Review sandbox", dueAt: "2026-12-10" }
+  );
+  assert.deepEqual(
+    parseRayTaskCommand('Clear due date for “Review sandbox”'),
+    { type: "due_date", taskTitle: "Review sandbox", dueAt: "" }
+  );
+  assert.equal(looksLikeRayTaskCommand("Assign task Configure sandbox to Alex"), true);
+  assert.equal(parseRayTaskCommand("Assign the first open task to Alex"), null);
 });

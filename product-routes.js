@@ -17,8 +17,8 @@ const {
 const { getPlanDetails } = require("./product-plans");
 const {
   getRayWorkspaceTaskMode,
-  looksLikeRayTaskStatusCommand,
-  parseRayTaskStatusCommand,
+  looksLikeRayTaskCommand,
+  parseRayTaskCommand,
   relayHelpReply,
   requiresWorkspaceContext
 } = require("./public/relay-help");
@@ -1982,6 +1982,104 @@ function installProductRoutes(app, db, isProduction) {
     });
   }
 
+  async function applyRayTaskEditCommand({
+    workspaceId,
+    userId,
+    email,
+    ip,
+    implementationId,
+    taskId,
+    command
+  }) {
+    if (command.type === "due_date" && command.dueAt && !validDate(command.dueAt)) {
+      return { error: "Use a real calendar date in YYYY-MM-DD format for the due date." };
+    }
+
+    return database.transaction(async () => {
+      const task = await database.prepare(`
+        SELECT step.id, step.title, step.due_at, step.assignee_user_id,
+          implementation.customer_name, implementation.archived_at
+        FROM product_implementation_steps step
+        JOIN product_implementations implementation ON implementation.id = step.implementation_id
+        WHERE step.id = $1 AND implementation.id = $2 AND implementation.workspace_id = $3
+        FOR UPDATE OF step, implementation
+      `).get(taskId, implementationId, workspaceId);
+      if (!task || task.archived_at) {
+        return { error: "This task is no longer active. Review the current workspace and try again." };
+      }
+
+      const lockedByChangeOrder = await database.prepare(`
+        SELECT 1 FROM product_change_order_steps linked
+        JOIN product_change_orders change_order ON change_order.id = linked.change_order_id
+        WHERE linked.step_id = $1 AND change_order.status = 'pending_client'
+        LIMIT 1
+      `).get(taskId);
+      if (lockedByChangeOrder) {
+        return { error: `“${task.title}” is locked by a pending change order. Resolve that review in Relay first.` };
+      }
+
+      let before;
+      let after;
+      let assigneeEmail = "";
+      if (command.type === "due_date") {
+        before = task.due_at || "";
+        after = command.dueAt;
+        if (before === after) return { unchanged: true, task };
+        await database.prepare(`
+          UPDATE product_implementation_steps
+          SET due_at = $1, updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2 AND implementation_id = $3
+        `).run(after, taskId, implementationId);
+      } else if (command.type === "assignee") {
+        const member = await database.prepare(`
+          SELECT users.id, users.email
+          FROM product_memberships membership
+          JOIN product_users users ON users.id = membership.user_id
+          WHERE membership.workspace_id = $1 AND lower(users.email) = lower($2)
+        `).get(workspaceId, command.assignee);
+        if (!member) return { error: `“${command.assignee}” is not a member of this workspace. Use a teammate’s exact email address.` };
+        before = task.assignee_user_id || null;
+        after = member.id;
+        assigneeEmail = member.email;
+        if (Number(before) === Number(after)) return { unchanged: true, task };
+        await database.prepare(`
+          UPDATE product_implementation_steps
+          SET assignee_user_id = $1, updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2 AND implementation_id = $3
+        `).run(after, taskId, implementationId);
+      } else {
+        return { error: "That task action is not supported." };
+      }
+
+      await writeAuditLog({
+        workspaceId,
+        implementationId,
+        actorId: `user:${userId}`,
+        actorEmail: email,
+        ipAddress: ip,
+        action: "ray.task_updated",
+        diff: {
+          taskId,
+          taskTitle: task.title,
+          field: command.type,
+          before,
+          after: command.type === "assignee" ? { userId: after, email: assigneeEmail } : after,
+          explicitUserInstruction: true
+        }
+      });
+      await enqueueWorkspaceEvent(workspaceId, implementationId, "task.updated", {
+        taskTitle: task.title,
+        change: command.type
+      });
+      return {
+        task,
+        commandType: command.type,
+        dueAt: command.type === "due_date" ? after : task.due_at,
+        assigneeEmail: command.type === "assignee" ? assigneeEmail : ""
+      };
+    });
+  }
+
   app.use("/api/product", (req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -2683,16 +2781,17 @@ function installProductRoutes(app, db, isProduction) {
     const message = requiredText(req.body.message, 1200);
     if (!message) return sendError(res, 400, "Enter a Relay question up to 1,200 characters.");
 
-    const taskCommand = parseRayTaskStatusCommand(message);
+    const taskCommand = parseRayTaskCommand(message);
     let answer;
-    if (looksLikeRayTaskStatusCommand(message) && !taskCommand) {
-      answer = "I can update a task only when you give its exact title in quotation marks. For example: mark task “Configure sandbox” as done.";
+    if (looksLikeRayTaskCommand(message) && !taskCommand) {
+      answer = "I can make a task change only when you give the exact task title in quotation marks and the required value. For example: mark task “Configure sandbox” as done; assign task “Configure sandbox” to “teammate@example.com”; or set due date for task “Configure sandbox” to 2026-12-10.";
     } else if (taskCommand && !req.product.capabilities.manageTasks) {
       answer = "Your workspace role does not allow task changes. I can still help you review workspace status and next steps.";
     } else if (taskCommand) {
       const matches = await database.prepare(`
         SELECT implementation.id AS "implementationId", implementation.customer_name AS "customerName",
-          step.id AS "taskId", step.title, step.status, step.is_blocked AS "isBlocked"
+          step.id AS "taskId", step.title, step.status, step.is_blocked AS "isBlocked",
+          step.assignee_user_id AS "assigneeUserId", step.due_at AS "dueAt"
         FROM product_implementation_steps step
         JOIN product_implementations implementation ON implementation.id = step.implementation_id
         WHERE implementation.workspace_id = $1 AND implementation.archived_at IS NULL
@@ -2707,24 +2806,44 @@ function installProductRoutes(app, db, isProduction) {
         answer = `I found multiple active tasks titled “${taskCommand.taskTitle}” (${locations}). Tell me which customer’s task you mean; I have not changed anything.`;
       } else {
         const task = matches[0];
-        if (task.status === taskCommand.status) {
+        if (taskCommand.type === "status" && task.status === taskCommand.status) {
           answer = `“${task.title}” for ${task.customerName} is already ${task.status.replaceAll("_", " ")}. I have not changed anything.`;
         } else {
-          const update = await applyRayTaskStatusCommand({
-            workspaceId: req.product.workspaceId,
-            userId,
-            email: req.product.email,
-            ip: req.ip,
-            implementationId: task.implementationId,
-            taskId: task.taskId,
-            beforeStatus: task.status,
-            requestedStatus: taskCommand.status,
-            features: req.product.planDetails.features
-          });
+          const update = taskCommand.type === "status"
+            ? await applyRayTaskStatusCommand({
+              workspaceId: req.product.workspaceId,
+              userId,
+              email: req.product.email,
+              ip: req.ip,
+              implementationId: task.implementationId,
+              taskId: task.taskId,
+              beforeStatus: task.status,
+              requestedStatus: taskCommand.status,
+              features: req.product.planDetails.features
+            })
+            : await applyRayTaskEditCommand({
+              workspaceId: req.product.workspaceId,
+              userId,
+              email: req.product.email,
+              ip: req.ip,
+              implementationId: task.implementationId,
+              taskId: task.taskId,
+              command: taskCommand
+            });
           if (update.error) {
             answer = update.error;
           } else if (update.unchanged) {
-            answer = `“${update.task.title}” for ${update.task.customer_name} is already ${update.task.status.replaceAll("_", " ")}.`;
+            answer = taskCommand.type === "status"
+              ? `“${update.task.title}” for ${task.customerName} is already ${update.task.status.replaceAll("_", " ")}.`
+              : taskCommand.type === "due_date"
+                ? `“${task.title}” for ${task.customerName} already has that due date. I have not changed anything.`
+                : `“${task.title}” for ${task.customerName} is already assigned to that teammate. I have not changed anything.`;
+          } else if (taskCommand.type === "due_date") {
+            answer = taskCommand.dueAt
+              ? `Done. I set “${task.title}” for ${task.customerName} due ${taskCommand.dueAt}. The change is internal and audited; I did not contact the customer or an external provider.`
+              : `Done. I cleared the due date for “${task.title}” for ${task.customerName}. The change is internal and audited; I did not contact the customer or an external provider.`;
+          } else if (taskCommand.type === "assignee") {
+            answer = `Done. I assigned “${task.title}” for ${task.customerName} to ${update.assigneeEmail}. The change is internal and audited; I did not contact the customer or an external provider.`;
           } else {
             answer = `Done. I changed “${update.task.title}” for ${update.task.customer_name} from ${update.beforeStatus.replaceAll("_", " ")} to ${update.requestedStatus.replaceAll("_", " ")} in Relay, as you asked. This is an internal update only; no customer or external provider was contacted.`;
           }
