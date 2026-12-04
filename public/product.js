@@ -60,6 +60,7 @@ let implementationSuggestionRequestId = 0;
 let implementationTemplateManuallySelected = false;
 let suggestedCustomerContactName = "";
 let suggestedCustomerContactEmail = "";
+let implementationDraftConfirmed = false;
 const dirtyScopeBaselines = new WeakMap();
 const pendingFormButtons = new WeakMap();
 let activeSubmissionForm = null;
@@ -2332,6 +2333,9 @@ function clearSuggestedCustomerContact() {
 function scheduleImplementationStartSuggestion() {
   clearTimeout(implementationSuggestionTimer);
   clearSuggestedCustomerContact();
+  implementationDraftConfirmed = false;
+  document.getElementById("implementation-start-preview").hidden = true;
+  document.querySelector("#implementation-form button[type='submit']").textContent = "Review setup draft";
   const requestId = ++implementationSuggestionRequestId;
   const customerName = document.getElementById("implementation-customer").value.trim();
   const guidance = document.getElementById("implementation-start-guidance");
@@ -4289,14 +4293,63 @@ document.getElementById("template-list").addEventListener("click", async (event)
 document.getElementById("implementation-customer").addEventListener("input", scheduleImplementationStartSuggestion);
 document.getElementById("implementation-template").addEventListener("change", () => {
   implementationTemplateManuallySelected = true;
+  implementationDraftConfirmed = false;
+  document.getElementById("implementation-start-preview").hidden = true;
+  document.querySelector("#implementation-form button[type='submit']").textContent = "Review setup draft";
   const guidance = document.getElementById("implementation-start-guidance");
   guidance.classList.remove("status", "error");
   guidance.textContent =
     "Template selection updated. Review the customer and optional contact details before starting.";
 });
 
+for (const fieldId of [
+  "implementation-contact-name",
+  "implementation-contact-email",
+  "implementation-launch-date"
+]) {
+  document.getElementById(fieldId).addEventListener("input", () => {
+    if (!implementationDraftConfirmed) return;
+    implementationDraftConfirmed = false;
+    document.getElementById("implementation-start-preview").hidden = true;
+    document.querySelector("#implementation-form button[type='submit']").textContent = "Review setup draft";
+  });
+}
+
 document.getElementById("implementation-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const submitButton = event.target.querySelector("button[type='submit']");
+  if (!implementationDraftConfirmed) {
+    activeSubmissionForm = null;
+    finishForm(event.target, "");
+    const customerName = document.getElementById("implementation-customer").value.trim();
+    const templateId = document.getElementById("implementation-template").value;
+    const template = state.data.templates.find((item) => String(item.id) === String(templateId));
+    if (!customerName) {
+      document.getElementById("implementation-customer").focus();
+      return;
+    }
+    if (!template) {
+      document.getElementById("implementation-template").focus();
+      return;
+    }
+    const contactName = document.getElementById("implementation-contact-name").value.trim();
+    const contactEmail = document.getElementById("implementation-contact-email").value.trim();
+    const launchDate = document.getElementById("implementation-launch-date").value;
+    const rows = [
+      ["Customer", customerName],
+      ["Template", template.name],
+      ["Contact", contactName || "Not provided"],
+      ["Invitation email", contactEmail || "Not provided"],
+      ["Target launch", launchDate || "Not set"]
+    ];
+    document.getElementById("implementation-start-preview-fields").innerHTML = rows.map(([label, value]) =>
+      `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("");
+    document.getElementById("implementation-start-preview").hidden = false;
+    document.getElementById("implementation-start-preview").scrollIntoView({ block: "nearest" });
+    implementationDraftConfirmed = true;
+    submitButton.textContent = "Confirm and start";
+    return;
+  }
   try {
     const result = await api("/api/product/implementations", {
       method: "POST",
@@ -4314,6 +4367,9 @@ document.getElementById("implementation-form").addEventListener("submit", async 
     implementationTemplateManuallySelected = false;
     suggestedCustomerContactName = "";
     suggestedCustomerContactEmail = "";
+    implementationDraftConfirmed = false;
+    document.getElementById("implementation-start-preview").hidden = true;
+    event.target.querySelector("button[type='submit']").textContent = "Review setup draft";
     const implementationGuidance = document.getElementById("implementation-start-guidance");
     implementationGuidance.classList.remove("status", "error");
     implementationGuidance.textContent =

@@ -477,6 +477,13 @@ html.auth-session-checking #session-loading-screen { display: grid; }
 .implementation-start-form { display: grid; align-items: end; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .implementation-start-form .field { min-width: 0; margin: 0; }
 .implementation-start-form > .button { justify-self: start; }
+.implementation-start-preview { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(150px, .55fr) minmax(240px, 1fr); gap: 12px 18px; border: 1px solid var(--line); border-left: 3px solid var(--blue); border-radius: 9px; padding: 13px 14px; background: var(--surface-muted); }
+.implementation-start-preview .eyebrow { margin: 0 0 4px; color: var(--blue-dark); font-size: 9px; letter-spacing: .09em; }
+.implementation-start-preview h3 { margin: 0; font-size: 14px; }
+.implementation-start-preview dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 0; }
+.implementation-start-preview dl div { min-width: 0; }
+.implementation-start-preview dt { color: var(--muted); font-size: 10px; font-weight: 700; }
+.implementation-start-preview dd { margin: 2px 0 0; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 .implementation-start-optional { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 10px; }
 .implementation-start-optional-grid { display: grid; gap: 12px; margin-top: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .implementation-start-optional-grid .field { min-width: 0; margin: 0; }
@@ -753,6 +760,8 @@ html.auth-session-checking #session-loading-screen { display: grid; }
   .implementation-section-nav button { min-height: 32px; padding-inline: 9px; font-size: 10px; }
   .communication-form-layout, .implementation-field-grid { grid-template-columns: 1fr; }
   .implementation-start-form, .implementation-start-optional-grid { grid-template-columns: 1fr; }
+  .implementation-start-preview { grid-template-columns: 1fr; }
+  .implementation-start-preview dl { grid-template-columns: 1fr; }
   .implementation-field-grid .implementation-field-wide { grid-column: auto; }
   .implementation-form-group { padding: 13px; }
   .process-progress { grid-template-columns: 1fr; gap: 6px; }

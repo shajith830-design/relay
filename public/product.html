@@ -456,6 +456,13 @@
             <div class="field"><label for="implementation-customer">Customer company</label><input id="implementation-customer" maxlength="120" placeholder="Customer name" required></div>
             <div class="field"><label for="implementation-template">Template</label><select id="implementation-template" required><option value="">Choose a template</option></select></div>
             <p id="implementation-start-guidance" class="form-status" role="status" aria-live="polite">Enter a customer name to match past onboarding and get a template recommendation. You choose whether to start.</p>
+            <section id="implementation-start-preview" class="implementation-start-preview" aria-live="polite" hidden>
+              <div>
+                <p class="eyebrow">Setup draft</p>
+                <h3>Review before creating</h3>
+              </div>
+              <dl id="implementation-start-preview-fields"></dl>
+            </section>
             <details class="implementation-start-optional">
               <summary>Add contact details or a target date <span class="optional">Optional</span></summary>
               <div class="implementation-start-optional-grid">
@@ -464,7 +471,7 @@
                 <div class="field"><label for="implementation-launch-date">Target launch date <span class="optional">Optional</span></label><input id="implementation-launch-date" type="date"></div>
               </div>
             </details>
-            <button class="button primary" type="submit">Start implementation</button>
+            <button class="button primary" type="submit">Review setup draft</button>
           </form>
           <p id="implementation-cap-notice" class="status warning" role="status" aria-live="polite" hidden></p>
           <div id="implementation-prerequisite" class="empty-state" hidden></div>

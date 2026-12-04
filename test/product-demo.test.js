@@ -430,9 +430,12 @@ test("starting an implementation requires only its company and template", () => 
   assert.match(startForm, /id="implementation-customer"[^>]*required/);
   assert.match(startForm, /id="implementation-template"[^>]*required/);
   assert.match(startForm, /<details class="implementation-start-optional">/);
+  assert.match(startForm, /id="implementation-start-preview"/);
+  assert.match(startForm, /Setup draft/);
   assert.match(startForm, /id="implementation-contact-email"[^>]*placeholder="client@example\.com">/);
   assert.doesNotMatch(startForm, /id="implementation-contact-email"[^>]*required/);
   assert.match(productScript, /querySelector\("\.implementation-start-optional"\)\.open = false/);
+  assert.match(productScript, /Confirm and start/);
 });
 
 test("marketing pages expose the sample demo and disclose current product boundaries", () => {
