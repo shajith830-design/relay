@@ -437,7 +437,7 @@ function relayHelpReply(message, workspaceContext) {
   if (/(what can you do|what can you help|who are you|what is relay|what does relay|can you help me|help me get started|^help$)/.test(question)) {
     return "I’m Ray, Relay’s local product agent. I can answer Relay workflow questions, review workspace status and tasks, and apply explicitly requested task status, assignment, or due-date changes when you provide the exact task title. I follow your workspace permissions and audit changes. I don’t autonomously send customer messages, perform provider actions, change financial records, approve external actions, or delete records. What are you trying to do?";
   }
-  return "I don’t have a matching built-in answer yet, and I don’t want to guess. Tell me what you’re trying to do and which Relay section or button you’re looking at. I can guide you through process maps, templates, customer work, customer information, team settings, plans, and supported deletion steps. I only change a task when you give an exact quoted title and explicit status, teammate email, or due date. I won’t autonomously contact customers or external providers, change financial records, approve external actions, or delete records. For account-specific or billing help, contact Relay support.";
+  return "I don’t have a matching answer yet. Tell me what you want to do and the Relay section you’re using. I can guide you through process maps, templates, implementations, customer information, and team settings.";
 }
 
 if (typeof module !== "undefined" && module.exports) {

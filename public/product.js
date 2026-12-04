@@ -5501,8 +5501,6 @@ async function initialize() {
     appShell.hidden = false;
     document.documentElement.classList.remove("workspace-demo-loading");
     document.getElementById("local-demo-banner").hidden = false;
-    document.getElementById("help-privacy-note").textContent =
-      "Ray uses built-in guidance and local sample data. Exact, safe task-status commands update this preview only; no external messages are sent.";
     await loadPreferences();
     await loadOnboarding();
     showProduct();
@@ -5529,8 +5527,6 @@ async function initialize() {
     document.getElementById("sidebar").hidden = true;
     document.querySelector(".main-content").hidden = true;
     document.getElementById("ray-demo-stage").hidden = false;
-    document.getElementById("help-privacy-note").textContent =
-      "Ray answers from Relay’s built-in product guidance.";
     document.getElementById("help-panel").hidden = false;
     document.getElementById("help-open").setAttribute("aria-expanded", "true");
     renderHelpMessages();

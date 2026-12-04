@@ -654,7 +654,7 @@ html.auth-session-checking #session-loading-screen { display: grid; }
 .help-launcher { display: inline-flex; min-height: 48px; align-items: center; gap: 9px; border: 0; border-radius: 999px; padding: 0 18px; background: var(--blue-dark); color: #fff; font-size: 13px; font-weight: 700; box-shadow: 0 8px 24px rgb(7 89 133 / 25%); cursor: pointer; transition: background .2s, box-shadow .2s; }
 .help-launcher:hover { background: #0c4a6e; box-shadow: 0 12px 28px rgb(7 89 133 / 32%); }
 .help-launcher > span { display: grid; width: 22px; height: 22px; place-items: center; border: 1px solid rgb(255 255 255 / 65%); border-radius: 50%; font-size: 14px; }
-.help-panel { display: grid; width: min(390px, calc(100vw - 28px)); height: min(590px, calc(100dvh - 105px)); min-height: 360px; grid-template-rows: auto auto minmax(100px, 1fr) auto auto auto; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 24px 72px rgb(16 42 67 / 22%); }
+.help-panel { display: grid; width: min(390px, calc(100vw - 28px)); height: min(590px, calc(100dvh - 105px)); min-height: 360px; grid-template-rows: auto minmax(100px, 1fr) auto auto auto; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 24px 72px rgb(16 42 67 / 22%); }
 .help-brand { display: flex; align-items: center; gap: 10px; }
 .help-brand > span { display: grid; gap: 3px; }
 .ray-logo { display: block; width: 30px; height: 30px; flex: 0 0 auto; border: 1px solid var(--line); border-radius: 50%; object-fit: cover; }
@@ -663,7 +663,6 @@ html.auth-session-checking #session-loading-screen { display: grid; }
 .help-panel-header .eyebrow { margin-bottom: 4px; }
 .help-panel-header h2 { margin: 0; font-size: 18px; }
 .help-icon-button { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 22px; cursor: pointer; }
-.help-privacy-note { margin: 0; padding: 10px 17px; background: var(--accent-soft); color: var(--ink-subtle); font-size: 10px; line-height: 1.55; }
 .help-consent { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; padding: 10px 16px; color: var(--ink-subtle); font-size: 10px; line-height: 1.5; }
 .help-consent input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--blue-dark); }
 .help-messages { display: flex; min-height: 0; flex-direction: column; gap: 11px; overflow-y: auto; padding: 15px; overscroll-behavior: contain; }
