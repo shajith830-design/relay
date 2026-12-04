@@ -1335,7 +1335,7 @@ function operationsBaselineKey() {
 
 function readOperationsBaseline() {
   try {
-    const baseline = JSON.parse(localStorage.getItem(operationsBaselineKey()));
+    const baseline = JSON.parse(window.localStorage.getItem(operationsBaselineKey()));
     return baseline && baseline.metrics && baseline.capturedAt ? baseline : null;
   } catch {
     return null;
@@ -3570,7 +3570,7 @@ document.getElementById("save-operations-baseline").addEventListener("click", ()
   renderOperationsReport();
 });
 document.getElementById("clear-operations-baseline").addEventListener("click", () => {
-  localStorage.removeItem(operationsBaselineKey());
+  window.localStorage.removeItem(operationsBaselineKey());
   document.getElementById("operations-report-status").textContent = "Operations baseline cleared.";
   renderOperationsReport();
 });

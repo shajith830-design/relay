@@ -444,6 +444,7 @@ test("operations snapshots support a workspace-local baseline comparison", () =>
   const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
   assert.match(productHtml, /id="save-operations-baseline"/);
   assert.match(productHtml, /id="operations-baseline-results"/);
+  assert.match(productHtml, /operations-report\.js\?v=phase3/);
   assert.match(productScript, /relay-operations-baseline:/);
   assert.match(productScript, /compareOperationsBaseline/);
 });
