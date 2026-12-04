@@ -139,6 +139,7 @@
           assignee_user_id: index % 2 ? memberId : ownerId,
           assignee_email: index % 2 ? "rohan.mehta@demo.invalid" : "aditi.rao@demo.invalid",
           customer_visible: step.customer_visible === true,
+          responsible_party: step.responsible_party || (step.customer_visible ? "client" : "relay"),
           due_at: dateOffset(isBlocker ? -2 : index < 11 ? -1 : 4),
           is_blocked: isBlocker,
           blocker_reason: isBlocker ? step.blocker_reason : "",
@@ -650,6 +651,7 @@
         stage: step.stage,
         status: step.status,
         due_at: step.due_at,
+        responsible_party: step.responsible_party,
         is_blocked: step.is_blocked,
         blocker_reason: step.blocker_reason,
         blocker_next_action: step.blocker_next_action,
@@ -1577,12 +1579,14 @@
             id: step.id, title: step.title, description: step.description, stage: step.stage,
             status: step.status, due_at: step.due_at, is_blocked: step.is_blocked,
             blocker_reason: step.blocker_reason, blocker_next_action: step.blocker_next_action,
+            responsible_party: step.responsible_party,
             waiting: Boolean(step.waiting_on)
           }))
           : (portal.tasks || []).map((step) => ({
             id: step.id, title: step.title, description: step.description, stage: step.stage,
             status: step.status, due_at: step.due_at, is_blocked: step.is_blocked,
             blocker_reason: step.blocker_reason, blocker_next_action: step.blocker_next_action,
+            responsible_party: step.responsible_party,
             waiting: Boolean(step.waiting)
           }));
         const milestones = [...new Set(tasks.map((task) => task.stage))].map((stage) => {

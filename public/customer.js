@@ -161,6 +161,110 @@
   const dirtyRequirements = () => requirements().filter((r) => String(r.id) in store.drafts
     && store.drafts[String(r.id)].trim() !== (r.value || "").trim());
   const openTasks = () => tasks().filter((t) => t.status !== "done");
+  function getNextCustomerAction() {
+    const pendingChangeOrder = store.data?.accessRole === "primary"
+      ? (store.data.changeOrders || []).find((order) => order.status === "pending_client")
+      : null;
+    if (pendingChangeOrder) {
+      return {
+        title: `Review scope change: ${pendingChangeOrder.title}`,
+        description: "Review the proposed scope, fee, and timeline. Nothing changes unless you approve it.",
+        owner: "Your decision",
+        actionLabel: "Review change",
+        action: "focus-change-order",
+        changeOrderId: pendingChangeOrder.id
+      };
+    }
+
+    const missingRequirement = stepList().some((step) => step.id === "info")
+      ? requirements().find((requirement) => requirement.required && !valueOf(requirement).trim())
+      : null;
+    if (missingRequirement) {
+      return {
+        title: `Provide ${missingRequirement.name}`,
+        description: missingRequirement.description || "This required information helps your implementation team prepare the next step.",
+        owner: "Your team",
+        actionLabel: "Provide information",
+        action: "goto",
+        step: "info"
+      };
+    }
+
+    const customerTask = tasks().find((task) => task.status !== "done"
+      && task.responsible_party === "client"
+      && !task.is_blocked && !task.waiting
+      && !task.locked_pending_co && task.status !== "locked_pending_co");
+    if (customerTask) {
+      return {
+        title: customerTask.title,
+        description: customerTask.description || "This is the next customer-owned step in your implementation.",
+        owner: "Your team",
+        dueAt: customerTask.due_at,
+        actionLabel: "Open your next step",
+        action: "open-next-task",
+        taskId: customerTask.id
+      };
+    }
+
+    const waitingTask = tasks().find((task) => task.status !== "done"
+      && task.responsible_party === "client");
+    if (waitingTask) {
+      return {
+        title: waitingTask.title,
+        description: waitingTask.blocker_reason
+          || "This customer step is waiting for an earlier step or approval. You don’t need to repeat work that is already in progress.",
+        owner: "Waiting on an earlier step",
+        dueAt: waitingTask.due_at,
+        actionLabel: "View task status",
+        action: "open-next-task",
+        taskId: waitingTask.id
+      };
+    }
+
+    const teamTask = tasks().find((task) => task.status !== "done"
+      && task.responsible_party === "relay");
+    if (teamTask) {
+      return {
+        title: `Your implementation team is working on ${teamTask.title}`,
+        description: teamTask.description || "Your team is handling this step and will update the portal when it is ready for you.",
+        owner: "Waiting on your implementation team",
+        dueAt: teamTask.due_at,
+        actionLabel: "View work in progress",
+        action: "open-next-task",
+        taskId: teamTask.id
+      };
+    }
+
+    if (openTasks().length) {
+      return {
+        title: "Your team is progressing the remaining work",
+        description: "Some steps are waiting on dependencies or review. Your implementation team will update this page when there is a clear next action.",
+        owner: "Your implementation team",
+        actionLabel: "View task status",
+        action: "goto",
+        step: "tasks"
+      };
+    }
+
+    if (tasks().length) {
+      return {
+        title: "You’re up to date",
+        description: "There are no open customer steps right now. Your implementation team will update this page if anything needs your attention.",
+        owner: "No action needed from you",
+        actionLabel: "Review completed tasks",
+        action: "goto",
+        step: "tasks"
+      };
+    }
+
+    return {
+      title: "Continue your setup checklist",
+      description: "Review the information and tasks shared by your implementation team.",
+      owner: "Your team",
+      actionLabel: "Continue setup",
+      action: "next"
+    };
+  }
 
   function stepList() {
     const list = [{ id: "overview", label: "Welcome" }];
@@ -237,6 +341,7 @@
 
   function overviewView() {
     const d = store.data;
+    const nextAction = getNextCustomerAction();
     const done = tasks().filter((t) => t.status === "done").length;
     const statusText = (value, defaults = []) => value && !defaults.includes(value) ? humanize(value) : "";
     const facts = [
@@ -275,7 +380,7 @@
       : "";
     const changeOrders = d.accessRole === "primary"
       ? (d.changeOrders || []).filter((order) => order.status === "pending_client").map((order) => `
-        <article class="wizard-task">
+        <article class="wizard-task" id="customer-change-order-${order.id}">
           <div class="wizard-task-head"><strong>${escapeHtml(order.title)}</strong><span class="badge attention">Approval needed</span></div>
           <p>${escapeHtml(order.scope_description)}</p>
           <small>${Number(order.additional_fee || 0).toLocaleString(undefined, { style: "currency", currency: "USD" })} · ${order.timeline_extension_days || 0} day timeline extension</small>
@@ -288,6 +393,20 @@
       : "";
     return `<h2 id="step-heading" tabindex="-1">Welcome${d.customerName ? `, ${escapeHtml(d.customerName)}` : ""}</h2>
       <p class="muted">Your setup checklist keeps requests, tasks, and files together. Review your answers before sending them.</p>
+      <section class="customer-next-step" aria-labelledby="customer-next-step-title" data-state="${nextAction.action ? "action" : "waiting"}">
+        <div class="customer-next-step-copy">
+          <p class="eyebrow">Your next step</p>
+          <h3 id="customer-next-step-title">${escapeHtml(nextAction.title)}</h3>
+          <p>${escapeHtml(nextAction.description)}</p>
+          <div class="customer-next-step-context"><span>${escapeHtml(nextAction.owner)}</span>
+            ${nextAction.dueAt ? `<span>Due ${escapeHtml(formatDate(nextAction.dueAt))}</span>` : ""}
+          </div>
+        </div>
+        ${nextAction.actionLabel ? `<button class="button primary" type="button" data-action="${escapeHtml(nextAction.action)}"
+          ${nextAction.step ? `data-step="${escapeHtml(nextAction.step)}"` : ""}
+          ${nextAction.taskId ? `data-task="${escapeHtml(nextAction.taskId)}"` : ""}
+          ${nextAction.changeOrderId ? `data-change-order="${escapeHtml(nextAction.changeOrderId)}"` : ""}>${escapeHtml(nextAction.actionLabel)}</button>` : ""}
+      </section>
       ${d.projectedGoLiveDate ? `<dl class="wizard-facts"><div><dt>Projected go-live</dt><dd>${escapeHtml(formatDate(d.projectedGoLiveDate))}</dd></div></dl>` : ""}
       ${goLiveBanner}
       ${changeOrders ? `<section aria-label="Change orders"><h3>Scope changes</h3>${changeOrders}</section>` : ""}
@@ -296,7 +415,7 @@
       ${milestones ? `<ul class="wizard-milestones" aria-label="Progress by stage">${milestones}</ul>` : ""}
       ${planRows.length ? `<details class="wizard-more"><summary>Launch plan details</summary>
         <dl>${planRows.map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join("")}</dl></details>` : ""}
-      ${navHtml({ nextLabel: "Get started" })}`;
+      ${nextAction.action === "next" ? navHtml({ nextLabel: nextAction.actionLabel }) : ""}`;
   }
 
   function infoView() {
@@ -320,7 +439,9 @@
         ? '<span class="badge attention">Locked pending approval</span>'
       : blocked ? '<span class="badge attention">Blocked</span>'
         : task.waiting ? '<span class="badge attention">Waiting</span>' : "";
-    const meta = [task.stage, task.due_at ? `Due ${formatDate(task.due_at)}` : ""].filter(Boolean).map(escapeHtml).join(" · ");
+    const owner = task.responsible_party === "client" ? "Owned by your team"
+      : task.responsible_party === "relay" ? "Owned by Relay" : "";
+    const meta = [task.stage, owner, task.due_at ? `Due ${formatDate(task.due_at)}` : ""].filter(Boolean).map(escapeHtml).join(" · ");
     let action = "";
     if (store.data.accessRole === "delegate" && task.status !== "done" && !blocked && !task.waiting && !task.locked_pending_co) {
       action = `<button class="button primary" type="button" data-action="complete-task" data-task="${task.id}"
@@ -643,6 +764,21 @@
     },
     back() { move(-1); },
     goto(target) { go(target.dataset.step); },
+    "open-next-task"(target) {
+      const index = tasks().findIndex((task) => String(task.id) === target.dataset.task);
+      if (index < 0) return;
+      store.taskIndex = index;
+      go("tasks");
+    },
+    "focus-change-order"(target) {
+      const changeOrder = document.getElementById(`customer-change-order-${target.dataset.changeOrder}`);
+      const consent = changeOrder?.querySelector("input[type=checkbox]");
+      changeOrder?.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "center"
+      });
+      consent?.focus({ preventScroll: true });
+    },
     "edit-info"(target) {
       go("info");
       const id = target?.dataset.focus;

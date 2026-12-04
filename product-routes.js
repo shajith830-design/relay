@@ -7571,7 +7571,7 @@ function installProductRoutes(app, db, isProduction) {
             JOIN product_change_orders co ON co.id = linked.change_order_id
             WHERE linked.step_id = s.id AND co.status = 'pending_client'
           ) AS locked_pending_co,
-          s.due_at, s.is_blocked, s.blocker_reason, s.blocker_next_action,
+          s.due_at, s.is_blocked, s.blocker_reason, s.blocker_next_action, s.responsible_party,
           EXISTS (
             SELECT 1 FROM product_implementation_step_dependencies d
             JOIN product_implementation_steps parent ON parent.id = d.depends_on_step_id
@@ -7595,7 +7595,7 @@ function installProductRoutes(app, db, isProduction) {
             JOIN product_change_orders co ON co.id = linked.change_order_id
             WHERE linked.step_id = s.id AND co.status = 'pending_client'
           ) AS locked_pending_co,
-          s.due_at, s.is_blocked, s.blocker_reason, s.blocker_next_action,
+          s.due_at, s.is_blocked, s.blocker_reason, s.blocker_next_action, s.responsible_party,
           EXISTS (
             SELECT 1 FROM product_implementation_step_dependencies d
             JOIN product_implementation_steps parent ON parent.id = d.depends_on_step_id

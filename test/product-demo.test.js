@@ -11,6 +11,23 @@ const governanceSource = readFileSync(path.join(__dirname, "..", "public", "impl
 const financialOperationsSource = readFileSync(path.join(__dirname, "..", "public", "financial-operations.js"), "utf8");
 const adapterSource = readFileSync(path.join(__dirname, "..", "public", "product-demo.js"), "utf8");
 const productRoutesSource = readFileSync(path.join(__dirname, "..", "product-routes.js"), "utf8");
+const customerScriptSource = readFileSync(path.join(__dirname, "..", "public", "customer.js"), "utf8");
+
+function nextCustomerAction(data, drafts = {}) {
+  const start = customerScriptSource.indexOf("  function getNextCustomerAction() {");
+  const end = customerScriptSource.indexOf("\n  function stepList() {", start);
+  const stepEnd = customerScriptSource.indexOf("\n  /* ───────────── 3. validators", end);
+  const implementation = customerScriptSource.slice(start, stepEnd);
+  const requirements = () => data.requirements || [];
+  const tasks = () => data.tasks || [];
+  const store = { data, drafts };
+  const valueOf = (requirement) => (String(requirement.id) in drafts
+    ? drafts[String(requirement.id)] : requirement.value || "");
+  const openTasks = () => tasks().filter((task) => task.status !== "done");
+  return runInNewContext(`${implementation}\ngetNextCustomerAction()`, {
+    store, requirements, tasks, valueOf, openTasks
+  });
+}
 
 function makeDemoAdapter(storage = new Map(), {
   search = "?demo=workspace",
@@ -1028,6 +1045,65 @@ test("customer portal wizard keeps Relay launch details and prevents lost or mis
   assert.match(routes, /access\.kind !== "delegate"/);
   assert.match(routes, /product_customer_task_delegation_steps/);
   assert.match(routes, /locked_pending_co/);
+  assert.match(customerScript, /"open-next-task"\(target\)/);
+  assert.match(customerScript, /"focus-change-order"\(target\)/);
+});
+
+test("customer portal overview selects a permission-aware, actionable next step", () => {
+  const missingInfo = nextCustomerAction({
+    accessRole: "contact",
+    requirements: [{ id: 1, name: "Company URL", required: true }],
+    tasks: [{ id: 10, title: "Configure account", status: "not_started", responsible_party: "client" }]
+  });
+  assert.equal(missingInfo.action, "goto");
+  assert.equal(missingInfo.step, "info");
+  assert.equal(nextCustomerAction({
+    accessRole: "contact",
+    requirements: [{ id: 1, name: "Company URL", required: true }],
+    tasks: []
+  }, { 1: "https://example.test" }).action, "next");
+
+  const clientTask = nextCustomerAction({
+    accessRole: "primary",
+    tasks: [
+      { id: 10, title: "Relay setup", status: "in_progress", responsible_party: "relay" },
+      { id: 11, title: "Provide catalog", status: "not_started", responsible_party: "client", due_at: "2027-05-20" },
+      { id: 12, title: "Blocked customer task", status: "not_started", responsible_party: "client", is_blocked: true }
+    ]
+  });
+  assert.equal(clientTask.action, "open-next-task");
+  assert.equal(clientTask.taskId, 11);
+  assert.equal(clientTask.dueAt, "2027-05-20");
+
+  const waitingClientTask = nextCustomerAction({
+    accessRole: "primary",
+    tasks: [{ id: 12, title: "Review access", status: "not_started", responsible_party: "client", waiting: true }]
+  });
+  assert.equal(waitingClientTask.owner, "Waiting on an earlier step");
+  assert.equal(waitingClientTask.action, "open-next-task");
+
+  const pendingChange = nextCustomerAction({
+    accessRole: "primary",
+    requirements: [{ id: 1, name: "Company URL", required: true }],
+    changeOrders: [{ id: 7, title: "Additional integration", status: "pending_client" }],
+    tasks: []
+  });
+  assert.equal(pendingChange.action, "focus-change-order");
+  assert.equal(pendingChange.changeOrderId, 7);
+  assert.equal(nextCustomerAction({
+    accessRole: "viewer",
+    changeOrders: [{ id: 7, title: "Private approval", status: "pending_client" }],
+    tasks: [{ id: 13, title: "Relay validation", status: "in_progress", responsible_party: "relay" }]
+  }).action, "open-next-task");
+
+  const done = nextCustomerAction({
+    accessRole: "primary",
+    tasks: [{ id: 14, title: "Launch", status: "done", responsible_party: "client" }]
+  });
+  assert.equal(done.title, "You’re up to date");
+  assert.equal(done.action, "goto");
+  assert.equal(done.step, "tasks");
+  assert.equal(done.actionLabel, "Review completed tasks");
 });
 
 test("sample customer contacts can use launch plans, questions, and file sharing without sending email", async () => {
@@ -1053,6 +1129,7 @@ test("sample customer contacts can use launch plans, questions, and file sharing
   const portal = await adapter.request(`/api/product/customer/${token}`);
   assert.equal(portal.contact.name, "Morgan Demo");
   assert.equal(portal.targetLaunchDate, "2027-05-20");
+  assert.ok(portal.tasks.some((task) => task.responsible_party === "client" || task.responsible_party === "relay"));
 
   await adapter.request(`/api/product/customer/${token}/messages`, {
     method: "POST",
