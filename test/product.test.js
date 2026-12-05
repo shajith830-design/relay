@@ -2896,7 +2896,7 @@ test("public pages and the inquiry app remain available", {
   for (const page of [
     "/index.html", "/about.html", "/contact.html", "/dashboard.html", "/demo.html",
     "/features-services.html", "/pricing.html", "/privacy.html", "/terms.html",
-    "/product.html", "/customer.html"
+    "/product.html", "/customer.html", "/founding50.html"
   ]) {
     const response = await fetch(`${baseUrl}${page}`);
     assert.equal(response.status, 200, `${page} should still be served`);
@@ -2933,6 +2933,11 @@ test("public pages and the inquiry app remain available", {
   assert.match(productHtml, /id="theme-mode"/);
   assert.match(productHtml, /id="getting-started"/);
   assert.match(productHtml, /id="account-deletion-form"/);
+  assert.match(productHtml, /id="founding50-feedback-dialog"/);
+  assert.match(productHtml, /id="founding50-support-form"/);
+  const foundingPage = await fetch(`${baseUrl}/founding50.html`).then((response) => response.text());
+  assert.match(foundingPage, /60 days of free Relay access/);
+  assert.match(foundingPage, /no payment details are collected at signup/i);
   const productScript = await fetch(`${baseUrl}/product.js`).then((response) => response.text());
   assert.match(productHtml, /src="relay-help\.js" defer/);
   assert.match(productHtml, /built-in Relay product guidance, not an external AI service/);
@@ -3139,4 +3144,179 @@ test("public pages and the inquiry app remain available", {
       && entry.inquiry_type === "Demo request"
       && entry.message === "Notification failure test"
   ));
+});
+
+test("Founding 50 enrollment enforces the cap and preserves feedback and converted workspaces", {
+  skip: databaseTestSkipReason || undefined
+}, async () => {
+  const registration = await request("/api/product/founding50/register", {
+    method: "POST",
+    body: {
+      name: "Founding Participant",
+      company: "Founding Test Company",
+      discoverySource: "Relay test suite",
+      email: "founding50@relaytest.example",
+      password: "founding50-test-password"
+    }
+  });
+  assert.equal(registration.response.status, 201, JSON.stringify(registration.data));
+  const cookie = registration.response.headers.get("set-cookie").split(";")[0];
+  const session = await request("/api/product/me", { cookie });
+  assert.equal(session.response.status, 200);
+  assert.equal(session.data.workspace.founding50.status, "active");
+  assert.equal(session.data.workspace.plan.code, "custom");
+  assert.equal(session.data.workspace.plan.memberLimit, null);
+  assert.equal(session.data.workspace.plan.activeImplementationLimit, null);
+  assert.equal(session.data.workspace.plan.features.financialProtection, true);
+  assert.equal(session.data.workspace.plan.features.hubspot, false);
+  assert.equal(session.data.workspace.plan.features.slackAlerts, false);
+  assert.equal(session.data.workspace.plan.features.enterpriseIntegrations, false);
+  assert.equal((await request("/api/product/integrations/hubspot/pipelines", { cookie })).response.status, 403);
+  assert.equal((await request("/api/product/external-action-approvals", { cookie })).response.status, 403);
+  const betaRecord = await testQuery(`
+    SELECT participant_name, company_name, discovery_source
+    FROM product_founding50_workspaces WHERE workspace_id = $1
+  `, [session.data.workspace.id]);
+  assert.deepEqual(betaRecord.rows[0], {
+    participant_name: "Founding Participant",
+    company_name: "Founding Test Company",
+    discovery_source: "Relay test suite"
+  });
+  const betaBenefitCount = await testQuery(
+    "SELECT COUNT(*)::integer AS count FROM product_founding50_benefits WHERE workspace_id = $1",
+    [session.data.workspace.id]
+  );
+  assert.equal(betaBenefitCount.rows[0].count, 7);
+
+  const template = await createCrmTestTemplate({ cookie, workspace: { id: session.data.workspace.id } });
+  const implementation = await request("/api/product/implementations", {
+    method: "POST",
+    cookie,
+    body: { templateId: template.id, customerName: "Feedback Test Customer" }
+  });
+  assert.equal(implementation.response.status, 201, JSON.stringify(implementation.data));
+  const implementationId = implementation.data.implementation.id;
+  const task = await testQuery(
+    "SELECT id FROM product_implementation_steps WHERE implementation_id = $1 ORDER BY position LIMIT 1",
+    [implementationId]
+  );
+  const completedTask = await request(`/api/product/implementations/${implementationId}/steps/${task.rows[0].id}`, {
+    method: "PATCH",
+    cookie,
+    body: { status: "done" }
+  });
+  assert.equal(completedTask.response.status, 200, JSON.stringify(completedTask.data));
+  const statusBeforeFeedback = await request("/api/product/founding50/status", { cookie });
+  assert.equal(statusBeforeFeedback.data.pendingFeedback.length, 1);
+  const blockedUntilFeedback = await request("/api/product/processes", {
+    method: "POST",
+    cookie,
+    body: { name: "Blocked until feedback" }
+  });
+  assert.equal(blockedUntilFeedback.response.status, 428);
+  assert.equal(blockedUntilFeedback.data.code, "founding50_feedback_required");
+  const feedback = await request("/api/product/founding50/feedback", {
+    method: "POST",
+    cookie,
+    body: {
+      implementationId,
+      feedback: "The implementation workflow was clear.",
+      publicationConsent: false
+    }
+  });
+  assert.equal(feedback.response.status, 201, JSON.stringify(feedback.data));
+  assert.equal(emailMessages.at(-1).subject, "Founding 50 implementation feedback");
+  assert.match(emailMessages.at(-1).text, /The implementation workflow was clear/);
+  const statusAfterFeedback = await request("/api/product/founding50/status", { cookie });
+  assert.deepEqual(statusAfterFeedback.data.pendingFeedback, []);
+
+  await testQuery(`
+    WITH seats AS (
+      INSERT INTO product_workspaces (name)
+      SELECT 'Founding 50 capacity test ' || seat FROM generate_series(1, 49) AS seat
+      RETURNING id
+    )
+    INSERT INTO product_founding50_workspaces
+      (workspace_id, participant_name, company_name, discovery_source)
+    SELECT id, 'Participant', 'Company', 'Test' FROM seats
+  `);
+  const fullAvailability = await request("/api/product/founding50/availability");
+  assert.deepEqual(fullAvailability.data, { available: false, remaining: 0 });
+  const full = await request("/api/product/founding50/register", {
+    method: "POST",
+    body: {
+      name: "51st Participant",
+      company: "Capacity Test",
+      discoverySource: "Relay test suite",
+      email: "founding50-51@relaytest.example",
+      password: "founding50-test-password"
+    }
+  });
+  assert.equal(full.response.status, 409);
+
+  await testQuery(`
+    UPDATE product_workspace_subscriptions
+    SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+    WHERE workspace_id = $1
+  `, [session.data.workspace.id]);
+  const endedSession = await request("/api/product/me", { cookie });
+  assert.equal(endedSession.data.workspace.founding50.trialEnded, true);
+  assert.equal((await request("/api/product/workspace", { cookie })).response.status, 403);
+  const endingStatus = await request("/api/product/founding50/status", { cookie });
+  assert.equal(endingStatus.data.trialEnded, true);
+  assert.ok(endingStatus.data.benefits.find((benefit) => benefit.benefit_key === "free_access").delivered_at);
+  assert.equal(endingStatus.data.spotlightApproved, false);
+  const unapprovedSpotlight = await request(
+    `/admin/workspaces/${session.data.workspace.id}/founding50/benefits/social_spotlight`,
+    {
+      method: "PATCH",
+      adminToken: "test-owner-admin-token",
+      headers: { Authorization: "Bearer test-inquiry-api-token" },
+      body: { delivered: true }
+    }
+  );
+  assert.equal(unapprovedSpotlight.response.status, 409);
+  const spotlightConsent = await request("/api/product/founding50/spotlight-consent", {
+    method: "POST",
+    cookie,
+    body: { approved: true }
+  });
+  assert.equal(spotlightConsent.response.status, 200);
+  const approvedSpotlight = await request(
+    `/admin/workspaces/${session.data.workspace.id}/founding50/benefits/social_spotlight`,
+    {
+      method: "PATCH",
+      adminToken: "test-owner-admin-token",
+      headers: { Authorization: "Bearer test-inquiry-api-token" },
+      body: { delivered: true }
+    }
+  );
+  assert.equal(approvedSpotlight.response.status, 200, JSON.stringify(approvedSpotlight.data));
+  const choice = await request("/api/product/founding50/choice", {
+    method: "POST",
+    cookie,
+    body: { plan: "growth" }
+  });
+  assert.equal(choice.response.status, 200, JSON.stringify(choice.data));
+  const plan = await request(`/admin/workspaces/${session.data.workspace.id}/plan`, {
+    method: "PUT",
+    adminToken: "test-owner-admin-token",
+    headers: { Authorization: "Bearer test-inquiry-api-token" },
+    body: { plan: "growth" }
+  });
+  assert.equal(plan.response.status, 200);
+  const renewal = await request(`/admin/workspaces/${session.data.workspace.id}/renew`, {
+    method: "POST",
+    adminToken: "test-owner-admin-token",
+    headers: { Authorization: "Bearer test-inquiry-api-token" }
+  });
+  assert.equal(renewal.response.status, 200);
+  const convertedSession = await request("/api/product/me", { cookie });
+  assert.equal(convertedSession.data.workspace.founding50, undefined);
+  assert.equal(convertedSession.data.workspace.plan.code, "growth");
+  assert.equal(convertedSession.data.workspace.plan.features.hubspot, true);
+  assert.notEqual((await request("/api/product/integrations/hubspot/pipelines", { cookie })).response.status, 403);
+  const retainedWorkspace = await request("/api/product/workspace", { cookie });
+  assert.equal(retainedWorkspace.response.status, 200);
+  assert.ok(retainedWorkspace.data.implementations.some((item) => item.id === implementationId));
 });

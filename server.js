@@ -405,6 +405,63 @@ app.put("/admin/workspaces/:workspaceId/plan", asyncRoute(async (req, res) => {
   return res.json({ success: true, plan: updated });
 }));
 
+app.get("/admin/workspaces/:workspaceId/founding50/benefits", asyncRoute(async (req, res) => {
+  if (!authorizeAdminRequest(req, res, config.ownerAdminToken, "OWNER_ADMIN_TOKEN")) return;
+  const workspaceId = /^\d+$/.test(req.params.workspaceId) ? Number.parseInt(req.params.workspaceId, 10) : 0;
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+    return res.status(400).json({ success: false, error: "Invalid workspace." });
+  }
+  const beta = await db.database.prepare(`
+    SELECT participant_name, company_name, discovery_source, registered_at, status,
+      selected_plan, spotlight_approved_at
+    FROM product_founding50_workspaces WHERE workspace_id = $1
+  `).get(workspaceId);
+  if (!beta) return res.status(404).json({ success: false, error: "Founding 50 workspace not found." });
+  const benefits = await db.database.prepare(`
+    SELECT benefit_key, delivered_at
+    FROM product_founding50_benefits WHERE workspace_id = $1 ORDER BY benefit_key
+  `).all(workspaceId);
+  return res.json({ success: true, beta, benefits });
+}));
+
+app.patch("/admin/workspaces/:workspaceId/founding50/benefits/:benefitKey", asyncRoute(async (req, res) => {
+  if (!authorizeAdminRequest(req, res, config.ownerAdminToken, "OWNER_ADMIN_TOKEN")) return;
+  const workspaceId = /^\d+$/.test(req.params.workspaceId) ? Number.parseInt(req.params.workspaceId, 10) : 0;
+  const benefitKey = req.params.benefitKey;
+  const eligibleBenefits = new Set([
+    "onboarding_audit",
+    "workflow_template",
+    "improvement_report",
+    "founding_recognition",
+    "social_spotlight",
+    "member_certificate"
+  ]);
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || !eligibleBenefits.has(benefitKey)) {
+    return res.status(400).json({ success: false, error: "Choose a valid Founding 50 workspace and benefit." });
+  }
+  const delivered = req.body.delivered === true;
+  const benefit = await db.database.prepare(`
+    UPDATE product_founding50_benefits benefit
+    SET delivered_at = CASE WHEN $3 THEN COALESCE(benefit.delivered_at, CURRENT_TIMESTAMP) ELSE NULL END
+    FROM product_founding50_workspaces beta
+    WHERE benefit.workspace_id = $1 AND benefit.benefit_key = $2
+      AND beta.workspace_id = benefit.workspace_id
+      AND beta.registered_at + INTERVAL '60 days' <= CURRENT_TIMESTAMP
+      AND beta.status <> 'suspended'
+      AND ($2 <> 'social_spotlight' OR beta.spotlight_approved_at IS NOT NULL OR NOT $3)
+    RETURNING benefit.benefit_key, benefit.delivered_at
+  `).get(workspaceId, benefitKey, delivered);
+  if (!benefit) {
+    return res.status(409).json({
+      success: false,
+      error: benefitKey === "social_spotlight" && delivered
+        ? "The participant has not approved the website and social media spotlight."
+        : "This benefit is unavailable before the 60-day beta ends."
+    });
+  }
+  return res.json({ success: true, benefit });
+}));
+
 app.post("/admin/workspaces/:workspaceId/renew", asyncRoute(async (req, res) => {
   if (!authorizeAdminRequest(req, res, config.ownerAdminToken, "OWNER_ADMIN_TOKEN")) return;
   const workspaceIdValue = req.params.workspaceId;
@@ -412,12 +469,20 @@ app.post("/admin/workspaces/:workspaceId/renew", asyncRoute(async (req, res) => 
   if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
     return res.status(400).json({ success: false, error: "Invalid workspace." });
   }
-  const renewed = await db.database.prepare(`
-    UPDATE product_workspace_subscriptions
-    SET expires_at = GREATEST(expires_at, CURRENT_TIMESTAMP) + INTERVAL '1 month'
-    WHERE workspace_id = $1
-    RETURNING expires_at
-  `).get(workspaceId);
+  const renewed = await db.database.transaction(async () => {
+    const subscription = await db.database.prepare(`
+      UPDATE product_workspace_subscriptions
+      SET expires_at = GREATEST(expires_at, CURRENT_TIMESTAMP) + INTERVAL '1 month'
+      WHERE workspace_id = $1
+      RETURNING expires_at
+    `).get(workspaceId);
+    if (!subscription) return null;
+    await db.database.prepare(`
+      UPDATE product_founding50_workspaces SET status = 'converted'
+      WHERE workspace_id = $1 AND status = 'conversion_requested'
+    `).run(workspaceId);
+    return subscription;
+  });
   if (!renewed) return res.status(404).json({ success: false, error: "Paid workspace not found." });
   console.info(JSON.stringify({ event: "paid_workspace_renewed", workspace_id: workspaceId }));
   return res.json({ success: true, expiresAt: renewed.expires_at });

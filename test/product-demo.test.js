@@ -97,6 +97,31 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   assert.doesNotMatch(homePage, /id="(?:delay-estimator-form|calm-range|nudge-writer-form)"|relay-product-tour|home-pricing-section/);
   assert.match(homePage, /₹2,999\/month for 5 active implementations/);
   assert.doesNotMatch(homePage, /₹600 per active implementation/);
+  assert.match(homePage, /Founding 50:.*60 days of free Relay access/);
+  assert.match(homePage, /href="\/founding50\.html">Read more/);
+  const foundingPage = readFileSync(path.join(publicDir, "founding50.html"), "utf8");
+  const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
+  const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
+  assert.match(foundingPage, /Personalised customer onboarding audit/);
+  assert.match(foundingPage, /Integrations and Ray are unavailable during the free 60 days/i);
+  assert.match(foundingPage, /Custom workflow template/);
+  assert.match(foundingPage, /name="discoverySource"/);
+  assert.match(foundingPage, /no payment details are collected at signup/i);
+  assert.match(productHtml, /id="founding50-countdown"[^>]*role="timer"/);
+  assert.match(productHtml, /id="founding50-countdown-value"/);
+  assert.match(productScript, /getElementById\("guide-ray-step"\)\.hidden = isFounding50/);
+  assert.match(productScript, /Math\.max\(0, Math\.floor\(\(expiresAt - Date\.now\(\)\) \/ 1000\)\)/);
+});
+
+test("Founding 50 migration is bundled for Worker deployments and retains submitted data", () => {
+  const migration = readFileSync(path.join(__dirname, "..", "migrations", "027_founding50_beta.sql"), "utf8");
+  const worker = readFileSync(path.join(__dirname, "..", "cloudflare-worker.mjs"), "utf8");
+  assert.match(migration, /product_founding50_workspaces/);
+  assert.match(migration, /product_founding50_benefits/);
+  assert.match(migration, /status IN \('active', 'suspended', 'conversion_requested', 'converted'\)/);
+  assert.match(migration, /UNIQUE \(workspace_id, implementation_id\)/);
+  assert.match(migration, /publication_consent BOOLEAN NOT NULL DEFAULT FALSE/);
+  assert.match(worker, /027_founding50_beta\.sql/);
 });
 
 test("solutions page maps onboarding friction to supported Relay workflows", () => {

@@ -14,6 +14,7 @@ const isRayDemo = new URLSearchParams(window.location.search).get("demo") === "r
 const isWorkspaceDemo = Boolean(window.relayWorkspaceDemo);
 let appearanceSaveQueue = Promise.resolve();
 let subscriptionExpiryTimer;
+let founding50CountdownTimer;
 let processLoadRequestId = 0;
 let processWorkspaceLoadPromise = null;
 let workspaceLoadRequestId = 0;
@@ -25,6 +26,7 @@ const state = {
   inviteToken: new URLSearchParams(window.location.search).get("invite") || "",
   resetToken: new URLSearchParams(window.location.search).get("reset") || "",
   currentImplementation: null,
+  founding50: null,
   inviteUrl: "",
   user: null,
   workspace: null,
@@ -64,6 +66,7 @@ let implementationDraftConfirmed = false;
 const dirtyScopeBaselines = new WeakMap();
 const pendingFormButtons = new WeakMap();
 let activeSubmissionForm = null;
+let founding50FeedbackCheck = Promise.resolve();
 let nextFieldErrorId = 0;
 
 const titles = {
@@ -499,9 +502,12 @@ document.getElementById("export-portfolio").addEventListener("click", () => {
 });
 
 function showAuth(message = "") {
+  window.clearInterval(founding50CountdownTimer);
+  document.getElementById("founding50-countdown").hidden = true;
   window.clearTimeout(subscriptionExpiryTimer);
   state.user = null;
   state.workspace = null;
+  state.founding50 = null;
   state.auditLogEvents = [];
   state.auditLogCursor = null;
   state.activeTimeTimer = null;
@@ -511,6 +517,8 @@ function showAuth(message = "") {
   document.documentElement.classList.remove("auth-session-checking");
   authScreen.hidden = false;
   appShell.hidden = true;
+  document.getElementById("help-widget").hidden = false;
+  document.getElementById("founding50-help-widget").hidden = true;
   authStatus.textContent = message;
 }
 
@@ -531,6 +539,11 @@ function scheduleSubscriptionExpiry(expiresAt) {
     try {
       const session = await api("/api/product/me");
       state.workspace = session.workspace;
+      configureFounding50Workspace(session.workspace);
+      if (state.founding50 && (state.founding50.trialEnded || state.founding50.status === "suspended")) {
+        window.location.assign("/founding50.html?ending=1");
+        return;
+      }
       scheduleSubscriptionExpiry(session.workspace.subscriptionExpiresAt);
     } catch (error) {
       resetJustOneCXIdentity();
@@ -873,7 +886,70 @@ async function loadWorkspace() {
     setView("integrations");
     window.history.replaceState(null, "", window.location.pathname);
   }
+  if (state.founding50 && typeof checkFounding50Feedback === "function") {
+    void checkFounding50Feedback();
+  }
   return true;
+}
+
+function configureFounding50Workspace(workspace) {
+  state.founding50 = workspace.founding50?.status === "converted" ? null : workspace.founding50 || null;
+  const isFounding50 = Boolean(state.founding50);
+  document.getElementById("help-widget").hidden = isFounding50;
+  document.getElementById("founding50-help-widget").hidden = !isFounding50;
+  document.getElementById("guide-ray-step").hidden = isFounding50;
+  const timer = document.getElementById("founding50-countdown");
+  const timerValue = document.getElementById("founding50-countdown-value");
+  window.clearInterval(founding50CountdownTimer);
+  timer.hidden = !isFounding50;
+  if (!isFounding50) return;
+  const expiresAt = Date.parse(workspace.subscriptionExpiresAt);
+  const updateTimer = () => {
+    const remainingSeconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+    const days = Math.floor(remainingSeconds / 86400);
+    const hours = Math.floor((remainingSeconds % 86400) / 3600);
+    const minutes = Math.floor((remainingSeconds % 3600) / 60);
+    const seconds = remainingSeconds % 60;
+    timerValue.textContent = `${days}d ${String(hours).padStart(2, "0")}h ${String(minutes).padStart(2, "0")}m ${String(seconds).padStart(2, "0")}s`;
+    timerValue.dateTime = new Date(expiresAt).toISOString();
+    if (remainingSeconds === 0) {
+      window.clearInterval(founding50CountdownTimer);
+      window.location.assign("/founding50.html?ending=1");
+    }
+  };
+  if (!Number.isFinite(expiresAt)) {
+    timerValue.textContent = "Unable to verify";
+    return;
+  }
+  updateTimer();
+  founding50CountdownTimer = window.setInterval(updateTimer, 1000);
+}
+
+async function checkFounding50Feedback() {
+  if (!state.founding50 || state.founding50.trialEnded || state.founding50.status !== "active") return;
+  if (founding50FeedbackCheck) {
+    try { await founding50FeedbackCheck; } catch { /* the next workspace refresh retries */ }
+  }
+  const dialog = document.getElementById("founding50-feedback-dialog");
+  if (dialog.open) return;
+  founding50FeedbackCheck = api("/api/product/founding50/status");
+  try {
+    const betaStatus = await founding50FeedbackCheck;
+    state.founding50 = { ...state.founding50, trialEnded: betaStatus.trialEnded, status: betaStatus.status };
+    const implementation = betaStatus.pendingFeedback?.[0];
+    if (!implementation || betaStatus.trialEnded || betaStatus.status !== "active") return;
+    dialog.dataset.implementationId = String(implementation.id);
+    document.getElementById("founding50-feedback-implementation").textContent =
+      `Implementation completed: ${implementation.customer_name}`;
+    document.getElementById("founding50-feedback-text").value = "";
+    document.getElementById("founding50-publication-consent").checked = false;
+    document.getElementById("founding50-feedback-status").textContent = "";
+    dialog.showModal();
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    founding50FeedbackCheck = Promise.resolve();
+  }
 }
 
 function clearSelectedProcess() {
@@ -3420,6 +3496,11 @@ authForm.addEventListener("submit", async (event) => {
     });
     state.user = data.user;
     state.workspace = data.workspace;
+    configureFounding50Workspace(data.workspace);
+    if (state.founding50 && (state.founding50.trialEnded || state.founding50.status === "suspended")) {
+      window.location.assign("/founding50.html?ending=1");
+      return;
+    }
     await loadPreferences();
     if (state.inviteToken) {
       state.inviteToken = "";
@@ -3434,6 +3515,62 @@ authForm.addEventListener("submit", async (event) => {
     authStatus.textContent = error.message;
   } finally {
     button.disabled = false;
+  }
+});
+
+const founding50FeedbackDialog = document.getElementById("founding50-feedback-dialog");
+founding50FeedbackDialog.addEventListener("cancel", (event) => event.preventDefault());
+document.getElementById("founding50-feedback-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector("button[type=submit]");
+  const status = document.getElementById("founding50-feedback-status");
+  submit.disabled = true;
+  status.textContent = "";
+  try {
+    await api("/api/product/founding50/feedback", {
+      method: "POST",
+      body: {
+        implementationId: founding50FeedbackDialog.dataset.implementationId,
+        feedback: document.getElementById("founding50-feedback-text").value,
+        publicationConsent: document.getElementById("founding50-publication-consent").checked
+      }
+    });
+    founding50FeedbackDialog.close();
+    showToast("Required implementation feedback sent to Relay.");
+    await checkFounding50Feedback();
+  } catch (error) {
+    status.textContent = error.message;
+    status.setAttribute("role", "alert");
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.getElementById("founding50-help-open").addEventListener("click", (event) => {
+  const panel = document.getElementById("founding50-help-panel");
+  panel.hidden = !panel.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
+});
+document.getElementById("founding50-support-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector("button[type=submit]");
+  const status = document.getElementById("founding50-support-status");
+  submit.disabled = true;
+  status.textContent = "";
+  try {
+    await api("/api/product/founding50/support", {
+      method: "POST",
+      body: { message: document.getElementById("founding50-support-message").value }
+    });
+    form.reset();
+    status.textContent = "Your message was sent to Relay.";
+  } catch (error) {
+    status.textContent = error.message;
+    status.setAttribute("role", "alert");
+  } finally {
+    submit.disabled = false;
   }
 });
 
@@ -5548,6 +5685,11 @@ async function initialize() {
     const session = await api("/api/product/me");
     state.user = session.user;
     state.workspace = session.workspace;
+    configureFounding50Workspace(session.workspace);
+    if (state.founding50 && (state.founding50.trialEnded || state.founding50.status === "suspended")) {
+      window.location.replace("/founding50.html?ending=1");
+      return;
+    }
     await loadPreferences();
     await loadOnboarding();
     showProduct();

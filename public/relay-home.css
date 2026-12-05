@@ -397,4 +397,20 @@
   .motion-ready .home-path-step.motion-reveal.is-visible { opacity: 1; transform: none; }
 }
 
+.founding-offer-banner {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  padding: 11px 20px;
+  color: #12355b;
+  background: #eaf3ff;
+  font-size: 0.94rem;
+  text-align: center;
+}
+.founding-offer-banner a { color: #0756a5; font-weight: 700; white-space: nowrap; }
+@media (max-width: 600px) {
+  .founding-offer-banner { align-items: flex-start; flex-direction: column; gap: 4px; text-align: left; }
+}
+
 @keyframes circuit-signal-pulse-vertical { 0% { transform: translateY(0) scale(.8); opacity: 0; } 16% { opacity: 1; } 100% { transform: translateY(17px) scale(1); opacity: 0; } }

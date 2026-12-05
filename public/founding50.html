@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Join Relay's Founding 50 for 60 days of free access, onboarding guidance, and a custom workflow template.">
+  <title>Founding 50 | Relay</title>
+  <link rel="icon" type="image/png" href="/relayautomation-favicon.png">
+  <link rel="stylesheet" href="/relay.css">
+  <link rel="stylesheet" href="/relay-home.css">
+  <style>
+    .founding-page { padding: 48px 20px 80px; }
+    .founding-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 430px); gap: 48px; align-items: start; max-width: 1080px; margin: auto; }
+    .founding-card { padding: 28px; border: 1px solid #dce5ef; border-radius: 18px; background: #fff; box-shadow: 0 16px 48px #17365d12; }
+    .founding-card h2 { margin-top: 0; }
+    .founding-list { padding-left: 1.25rem; }
+    .founding-list li { margin: 0 0 14px; }
+    .founding-form .field { margin: 0 0 16px; }
+    .founding-form input, .founding-form select { width: 100%; min-height: 44px; padding: 10px 12px; }
+    .founding-form .button { width: 100%; }
+    .founding-status { min-height: 1.5em; }
+    .founding-ended { max-width: 680px; margin: 0 auto; }
+    .founding-delete { margin-top: 28px; padding-top: 20px; border-top: 1px solid #dce5ef; }
+    .founding-password { display: flex; gap: 8px; }
+    .founding-password input { flex: 1; min-width: 0; }
+    @media (max-width: 760px) { .founding-layout { grid-template-columns: 1fr; gap: 24px; } }
+  </style>
+</head>
+<body>
+  <main class="founding-page">
+    <div class="founding-layout" id="founding-application">
+      <section>
+        <p class="eyebrow">RELAY · FOUNDING 50</p>
+        <h1>Run your real workflow in Relay for 60 days, free.</h1>
+        <p>Get a separate Relay workspace with full workflow feature access and no normal plan limits. <strong>Integrations and Ray are unavailable during the free 60 days. Ray returns when paid access begins; integrations are available according to the paid plan you choose after payment is confirmed.</strong> No payment details are collected at signup. Each workspace is for one participating business; invited teammates do not use another Founding 50 seat.</p>
+        <h2>Founding 50 benefits</h2>
+        <ol class="founding-list">
+          <li><strong>60 days of free Relay access</strong> to experience a live B2B SaaS workspace.</li>
+          <li><strong>Personalised customer onboarding audit</strong> with improvement opportunities.</li>
+          <li><strong>Custom workflow template</strong> designed around your business.</li>
+          <li><strong>Business improvement report</strong> with practical recommendations on ownership, communication, and tracking.</li>
+          <li><strong>Founding 50 recognition</strong> as one of Relay's first founding users.</li>
+          <li><strong>Website and social media spotlight</strong>, only if you separately approve it.</li>
+          <li><strong>Founding member certificate</strong> recognising your participation.</li>
+        </ol>
+        <p>If a workspace is inactive for seven days during its first 55 days, access may be suspended and its seat offered to someone else. The workspace data is retained. There is no automatic deletion after day 55. At day 60, choose a paid plan to continue this same workspace after payment is confirmed; Ray returns, and integrations depend on the selected plan. Or explicitly request permanent deletion. If neither is chosen, access stays paused and data is retained.</p>
+      </section>
+      <section class="founding-card" aria-labelledby="founding-form-title">
+        <h2 id="founding-form-title">Claim a free workspace</h2>
+        <p id="founding-seat-status" role="status" aria-live="polite">Checking seat availability…</p>
+        <form class="founding-form" id="founding-register-form">
+          <div class="field"><label for="founding-name">Your name</label><input id="founding-name" name="name" maxlength="120" autocomplete="name" required></div>
+          <div class="field"><label for="founding-company">Business name</label><input id="founding-company" name="company" maxlength="160" autocomplete="organization" required></div>
+          <div class="field"><label for="founding-source">Where did you hear about this offer?</label><input id="founding-source" name="discoverySource" maxlength="200" required></div>
+          <div class="field"><label for="founding-email">Work email</label><input id="founding-email" name="email" type="email" maxlength="254" autocomplete="email" required></div>
+          <div class="field"><label for="founding-password">Create password (12 characters minimum)</label><div class="founding-password"><input id="founding-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required><button type="button" id="founding-password-toggle" aria-pressed="false">Show</button></div></div>
+          <button class="button primary" id="founding-register-button" type="submit">Create my free workspace</button>
+          <p class="founding-status" id="founding-register-status" role="status" aria-live="polite"></p>
+        </form>
+        <p>Already have a Relay account? <a href="/product.html">Sign in</a></p>
+      </section>
+    </div>
+    <section class="founding-card founding-ended" id="founding-ended" hidden>
+      <p class="eyebrow">FOUNDING 50 · NEXT STEP</p>
+      <h1 id="founding-ended-title">Your 60-day trial has ended.</h1>
+      <p id="founding-ended-copy">Your workspace and history are retained. Choose a plan to request continuation after payment is confirmed; Ray returns and integrations follow the selected plan. Or permanently delete the workspace.</p>
+      <p id="founding-reactivation-link" hidden><a href="/contact.html">Contact Relay about reactivation</a></p>
+      <section aria-labelledby="founding-benefits-title">
+        <h2 id="founding-benefits-title">Your Founding 50 benefits</h2>
+        <ul id="founding-benefit-status"></ul>
+      </section>
+      <div id="founding-plan-choice">
+        <form class="founding-form" id="founding-choice-form">
+          <div class="field"><label for="founding-plan">Choose a plan</label><select id="founding-plan" name="plan" required><option value="starter">Starter</option><option value="growth">Growth</option><option value="custom">Custom</option></select></div>
+          <button class="button primary" type="submit">Request this plan</button>
+          <p class="founding-status" id="founding-choice-status" role="status" aria-live="polite"></p>
+        </form>
+        <p>Plan activation is manual after Relay confirms payment. Your existing workspace and implementation history will be preserved.</p>
+      </div>
+      <form class="founding-form founding-delete" id="founding-spotlight-form">
+        <h2>Optional business spotlight</h2>
+        <p>Choose separately whether Relay may feature your business on its website or social media. This does not grant permission to publish feedback or a testimonial.</p>
+        <label><input id="founding-spotlight-approved" name="approved" type="checkbox"> I approve a website and social media spotlight for my business.</label>
+        <button class="button secondary" type="submit">Save spotlight choice</button>
+        <p class="founding-status" id="founding-spotlight-status" role="status" aria-live="polite"></p>
+      </form>
+      <form class="founding-form founding-delete" id="founding-delete-form">
+        <h2>Permanently delete this workspace</h2>
+        <p>This cannot be undone. Your password and the word DELETE are required.</p>
+        <div class="field"><label for="founding-delete-password">Password</label><input id="founding-delete-password" name="password" type="password" maxlength="128" autocomplete="current-password" required></div>
+        <div class="field"><label for="founding-delete-confirmation">Type DELETE to confirm</label><input id="founding-delete-confirmation" name="confirmation" pattern="DELETE" required></div>
+        <button class="button danger-button" type="submit">Permanently delete workspace</button>
+        <p class="founding-status" id="founding-delete-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <p><a href="/index.html">Return to Relay</a></p>
+  </main>
+  <script src="/founding50.js" defer></script>
+</body>
+</html>

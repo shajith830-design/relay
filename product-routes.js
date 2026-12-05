@@ -128,6 +128,20 @@ function requiredText(value, maxLength) {
   return text.length > 0 && text.length <= maxLength ? text : "";
 }
 
+function getWorkspacePlanDetails(plan, customLimits, founding50Status) {
+  const details = getPlanDetails(plan, customLimits);
+  if (!founding50Status || founding50Status === "converted") return details;
+  return {
+    ...details,
+    features: {
+      ...details.features,
+      hubspot: false,
+      slackAlerts: false,
+      enterpriseIntegrations: false
+    }
+  };
+}
+
 function cookieToken(req) {
   const cookieHeader = req.get("Cookie") || "";
   const match = cookieHeader.match(/(?:^|;\s*)relay_session=([A-Za-z0-9_-]+)/);
@@ -2086,6 +2100,97 @@ function installProductRoutes(app, db, isProduction) {
     next();
   });
 
+  app.get("/api/product/founding50/availability", async (_req, res) => {
+    const enrolled = Number((await database.prepare(`
+      SELECT COUNT(*) AS count FROM product_founding50_workspaces
+      WHERE status IN ('active', 'conversion_requested')
+    `).get()).count);
+    return res.json({ available: enrolled < 50, remaining: Math.max(0, 50 - enrolled) });
+  });
+
+  app.post("/api/product/founding50/register", sameOrigin,
+    limitRequests("founding50-register", 10, 60 * 60 * 1000, "Too many applications. Try again later."),
+    async (req, res) => {
+      const email = requiredText(req.body.email, 254).toLowerCase();
+      const password = typeof req.body.password === "string" ? req.body.password : "";
+      const participantName = requiredText(req.body.name, 120);
+      const companyName = requiredText(req.body.company, 160);
+      const discoverySource = requiredText(req.body.discoverySource, 200);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+        || password.length < 12 || password.length > 128
+        || !participantName || !companyName || !discoverySource) {
+        return sendError(res, 400, "Enter your name, company, how you heard about Relay, a valid email, and a password of at least 12 characters.");
+      }
+
+      try {
+        const passwordHash = await makePasswordHash(password);
+        const created = await database.transaction(async () => {
+          await database.prepare("SELECT pg_advisory_xact_lock(707082042)").get();
+          const enrolled = Number((await database.prepare(`
+            SELECT COUNT(*) AS count FROM product_founding50_workspaces
+            WHERE status IN ('active', 'conversion_requested')
+          `).get()).count);
+          if (enrolled >= 50) {
+            const error = new Error("All 50 Founding 50 workspaces are currently taken.");
+            error.code = "FOUNDING50_FULL";
+            throw error;
+          }
+          const user = await database.prepare(`
+            INSERT INTO product_users (email, password_hash) VALUES ($1, $2)
+            RETURNING id, email
+          `).get(email, passwordHash);
+          const workspace = await database.prepare(`
+            INSERT INTO product_workspaces (name) VALUES ($1) RETURNING id, name
+          `).get(companyName);
+          await database.prepare(`
+            INSERT INTO product_memberships (workspace_id, user_id, role)
+            VALUES ($1, $2, 'owner')
+          `).run(workspace.id, user.id);
+          const expiresAt = new Date(Date.now() + 60 * 86400000).toISOString();
+          await database.prepare(`
+            INSERT INTO product_workspace_subscriptions
+              (workspace_id, expires_at, plan, member_limit, active_implementation_limit, template_limit)
+            VALUES ($1, $2, 'custom', NULL, NULL, NULL)
+          `).run(workspace.id, expiresAt);
+          await database.prepare(`
+            INSERT INTO product_founding50_workspaces
+              (workspace_id, participant_name, company_name, discovery_source)
+            VALUES ($1, $2, $3, $4)
+          `).run(workspace.id, participantName, companyName, discoverySource);
+          await database.prepare(`
+            INSERT INTO product_founding50_benefits (workspace_id, benefit_key)
+            VALUES
+              ($1, 'free_access'),
+              ($1, 'onboarding_audit'),
+              ($1, 'workflow_template'),
+              ($1, 'improvement_report'),
+              ($1, 'founding_recognition'),
+              ($1, 'social_spotlight'),
+              ($1, 'member_certificate')
+          `).run(workspace.id);
+          return { user, workspace, expiresAt };
+        });
+        const rawToken = randomBytes(32).toString("base64url");
+        const sessionExpiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
+        await database.prepare(`
+          INSERT INTO product_sessions (token_hash, user_id, workspace_id, expires_at)
+          VALUES ($1, $2, $3, $4)
+        `).run(hashToken(rawToken), created.user.id, created.workspace.id, sessionExpiresAt);
+        setSessionCookie(res, rawToken, isProduction);
+        return res.status(201).json({
+          success: true,
+          workspaceId: created.workspace.id,
+          expiresAt: created.expiresAt,
+          redirect: "/product.html"
+        });
+      } catch (error) {
+        if (error.code === "FOUNDING50_FULL") return sendError(res, 409, error.message);
+        if (error.code === "23505") return sendError(res, 409, "An account with this email already exists. Sign in instead.");
+        console.error("Founding 50 registration failed:", error.message);
+        return sendError(res, 500, "Your Founding 50 account could not be created. Please try again.");
+      }
+    });
+
   app.post("/api/product/auth/signup", sameOrigin,
     limitRequests("signup", 20, 60 * 60 * 1000, "Too many account creation attempts. Try again later."),
     async (req, res) => {
@@ -2418,11 +2523,16 @@ function installProductRoutes(app, db, isProduction) {
       } else {
         const membership = await (database.prepare(`
           SELECT w.id, w.name, m.role, s.expires_at AS subscription_expires_at, s.plan,
-            s.member_limit, s.active_implementation_limit, s.template_limit
+            s.member_limit, s.active_implementation_limit, s.template_limit,
+            beta.status AS founding50_status, beta.registered_at AS founding50_registered_at,
+            beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan
           FROM product_memberships m
           JOIN product_workspaces w ON w.id = m.workspace_id
           JOIN product_workspace_subscriptions s ON s.workspace_id = w.id
-          WHERE m.user_id = $1 AND s.expires_at > CURRENT_TIMESTAMP
+          LEFT JOIN product_founding50_workspaces beta ON beta.workspace_id = w.id
+          WHERE m.user_id = $1
+            AND (s.expires_at > CURRENT_TIMESTAMP
+              OR beta.status IN ('active', 'suspended', 'conversion_requested'))
           ORDER BY m.role = 'owner' DESC, w.id
           LIMIT 1
         `).get(user.id));
@@ -2440,18 +2550,25 @@ function installProductRoutes(app, db, isProduction) {
           plan: membership.plan,
           memberLimit: membership.member_limit,
           activeImplementationLimit: membership.active_implementation_limit,
-          templateLimit: membership.template_limit
+          templateLimit: membership.template_limit,
+          founding50: membership.founding50_status ? {
+            status: membership.founding50_status,
+            registeredAt: membership.founding50_registered_at,
+            lastActiveAt: membership.founding50_last_active_at,
+            selectedPlan: membership.founding50_selected_plan,
+            trialEnded: Date.parse(membership.subscription_expires_at) <= Date.now()
+          } : null
         };
       }
       if (workspace.subscription_expires_at) {
         workspace.subscriptionExpiresAt = workspace.subscription_expires_at;
         delete workspace.subscription_expires_at;
       }
-      workspace.planDetails = getPlanDetails(workspace.plan, {
+      workspace.planDetails = getWorkspacePlanDetails(workspace.plan, {
         memberLimit: workspace.memberLimit,
         activeImplementationLimit: workspace.activeImplementationLimit,
         templateLimit: workspace.templateLimit
-      });
+      }, workspace.founding50?.status);
 
       const rawToken = randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
@@ -2492,12 +2609,15 @@ function installProductRoutes(app, db, isProduction) {
     const session = await (database.prepare(`
       SELECT s.user_id, s.workspace_id, s.expires_at, u.email, w.name AS workspace_name, m.role,
         subscription.expires_at AS subscription_expires_at, subscription.plan,
-        subscription.member_limit, subscription.active_implementation_limit, subscription.template_limit
+        subscription.member_limit, subscription.active_implementation_limit, subscription.template_limit,
+        beta.status AS founding50_status, beta.registered_at AS founding50_registered_at,
+        beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan
       FROM product_sessions s
       JOIN product_users u ON u.id = s.user_id
       JOIN product_workspaces w ON w.id = s.workspace_id
       JOIN product_memberships m ON m.user_id = s.user_id AND m.workspace_id = s.workspace_id
       LEFT JOIN product_workspace_subscriptions subscription ON subscription.workspace_id = s.workspace_id
+      LEFT JOIN product_founding50_workspaces beta ON beta.workspace_id = s.workspace_id
       WHERE s.token_hash = $1
     `).get(hashToken(token)));
     if (!session || Date.parse(session.expires_at) <= Date.now()) {
@@ -2505,7 +2625,10 @@ function installProductRoutes(app, db, isProduction) {
       clearSessionCookie(res, isProduction);
       return sendError(res, 401, "Your session expired. Sign in again.");
     }
-    if (!session.subscription_expires_at || Date.parse(session.subscription_expires_at) <= Date.now()) {
+    const isFounding50 = Boolean(session.founding50_status && session.founding50_status !== "converted");
+    const subscriptionExpired = !session.subscription_expires_at
+      || Date.parse(session.subscription_expires_at) <= Date.now();
+    if (subscriptionExpired && !isFounding50) {
       await (database.prepare("DELETE FROM product_sessions WHERE token_hash = $1").run(hashToken(token)));
       clearSessionCookie(res, isProduction);
       return res.status(403).json({
@@ -2522,14 +2645,320 @@ function installProductRoutes(app, db, isProduction) {
       capabilities: getRoleCapabilities(session.role),
       subscriptionExpiresAt: session.subscription_expires_at,
       plan: session.plan,
-      planDetails: getPlanDetails(session.plan, {
+      planDetails: getWorkspacePlanDetails(session.plan, {
         memberLimit: session.member_limit,
         activeImplementationLimit: session.active_implementation_limit,
         templateLimit: session.template_limit
-      })
+      }, session.founding50_status),
+      founding50: isFounding50 ? {
+        status: session.founding50_status,
+        registeredAt: session.founding50_registered_at,
+        lastActiveAt: session.founding50_last_active_at,
+        selectedPlan: session.founding50_selected_plan,
+        trialEnded: subscriptionExpired
+      } : null
     };
+    if (isFounding50) {
+      if (req.path.startsWith("/api/product/integrations/")
+        || req.path.startsWith("/api/product/crm-import-drafts")
+        || req.path.startsWith("/api/product/external-action-approvals")) {
+        return sendError(res, 403, "Integrations and Ray are unavailable during the Founding 50 trial. Ray returns after payment; integrations follow your paid plan.");
+      }
+      await database.prepare(`
+        UPDATE product_founding50_workspaces SET last_active_at = CURRENT_TIMESTAMP
+        WHERE workspace_id = $1 AND status = 'active'
+      `).run(req.product.workspaceId);
+      const endingPaths = new Set([
+        "/api/product/me",
+        "/api/product/founding50/status",
+        "/api/product/founding50/choice",
+        "/api/product/founding50/spotlight-consent",
+        "/api/product/founding50/delete"
+      ]);
+      if (subscriptionExpired
+        && !(req.method === "GET" && endingPaths.has(req.path))
+        && !(req.method === "POST" && endingPaths.has(req.path))) {
+        return sendError(res, 403, "Your 60-day Founding 50 trial has ended. Choose a plan or permanently delete this workspace.");
+      }
+      if (session.founding50_status === "suspended"
+        && !["/api/product/me", "/api/product/founding50/status", "/api/product/founding50/delete"].includes(req.path)) {
+        return sendError(res, 403, "This Founding 50 seat was released after inactivity. Contact Relay to ask about reactivating this workspace.");
+      }
+      if (session.founding50_status === "active" && !subscriptionExpired
+        && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method)
+        && !["/api/product/founding50/feedback", "/api/product/founding50/support"].includes(req.path)) {
+        const feedbackOutstanding = await database.prepare(`
+          SELECT EXISTS (
+            SELECT 1 FROM product_implementations implementation
+            WHERE implementation.workspace_id = $1
+              AND EXISTS (
+                SELECT 1 FROM product_implementation_steps step
+                WHERE step.implementation_id = implementation.id
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM product_implementation_steps step
+                WHERE step.implementation_id = implementation.id AND step.status <> 'done'
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM product_founding50_feedback feedback
+                WHERE feedback.workspace_id = $1
+                  AND feedback.implementation_id = implementation.id
+                  AND feedback.notification_sent_at IS NOT NULL
+              )
+          ) AS required
+        `).get(req.product.workspaceId);
+        if (feedbackOutstanding?.required) {
+          return res.status(428).json({
+            error: "Submit the required feedback for each completed implementation before making more changes.",
+            code: "founding50_feedback_required"
+          });
+        }
+      }
+    }
     return authorize();
   }
+
+  async function notifyFounding50(subject, text, replyTo) {
+    const notificationEmail = process.env.INQUIRY_NOTIFICATION_EMAIL?.trim();
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    const from = process.env.AUTH_EMAIL_FROM?.trim();
+    if (!notificationEmail || !apiKey || !from) {
+      console.error(JSON.stringify({ event: "founding50_email_failed", reason: "email_not_configured" }));
+      throw new Error("Founding 50 email notifications are not configured.");
+    }
+    const apiUrl = process.env.NODE_ENV === "test" && process.env.AUTH_EMAIL_API_URL
+      ? process.env.AUTH_EMAIL_API_URL
+      : "https://api.resend.com/emails";
+    const response = await fetch(apiUrl, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from,
+        to: [notificationEmail],
+        ...(replyTo ? { reply_to: replyTo } : {}),
+        subject,
+        text
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) {
+      console.error(JSON.stringify({
+        event: "founding50_email_failed",
+        reason: "provider_rejected",
+        provider_status: response.status
+      }));
+      throw new Error("The Founding 50 notification could not be delivered.");
+    }
+  }
+
+  app.get("/api/product/founding50/status", requireSession, async (req, res) => {
+    if (!req.product.founding50) return sendError(res, 404, "This workspace is not part of Founding 50.");
+    const row = await database.prepare(`
+      SELECT beta.status, beta.registered_at, beta.last_active_at, beta.selected_plan,
+        beta.spotlight_approved_at, subscription.expires_at,
+        beta.registered_at + INTERVAL '60 days' <= CURRENT_TIMESTAMP AS trial_completed
+      FROM product_founding50_workspaces beta
+      JOIN product_workspace_subscriptions subscription ON subscription.workspace_id = beta.workspace_id
+      WHERE beta.workspace_id = $1
+    `).get(req.product.workspaceId);
+    if (!row) return sendError(res, 404, "This workspace is not part of Founding 50.");
+    if (row.trial_completed && row.status !== "suspended") {
+      await database.prepare(`
+        UPDATE product_founding50_benefits SET delivered_at = CURRENT_TIMESTAMP
+        WHERE workspace_id = $1 AND benefit_key = 'free_access' AND delivered_at IS NULL
+      `).run(req.product.workspaceId);
+    }
+    const benefits = await database.prepare(`
+      SELECT benefit_key, delivered_at FROM product_founding50_benefits
+      WHERE workspace_id = $1 ORDER BY benefit_key
+    `).all(req.product.workspaceId);
+    const pendingFeedback = await database.prepare(`
+      SELECT implementation.id, implementation.customer_name
+      FROM product_implementations implementation
+      WHERE implementation.workspace_id = $1
+        AND EXISTS (
+          SELECT 1 FROM product_implementation_steps step
+          WHERE step.implementation_id = implementation.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM product_implementation_steps step
+          WHERE step.implementation_id = implementation.id AND step.status <> 'done'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM product_founding50_feedback feedback
+          WHERE feedback.workspace_id = $1 AND feedback.implementation_id = implementation.id
+            AND feedback.notification_sent_at IS NOT NULL
+        )
+      ORDER BY implementation.id
+    `).all(req.product.workspaceId);
+    return res.json({
+      status: row.status,
+      registeredAt: row.registered_at,
+      expiresAt: row.expires_at,
+      selectedPlan: row.selected_plan,
+      trialEnded: row.trial_completed,
+      spotlightApproved: Boolean(row.spotlight_approved_at),
+      benefits,
+      pendingFeedback,
+      benefits: [
+        "60 days of free Relay access",
+        "Personalised customer onboarding audit",
+        "Custom workflow template",
+        "Business improvement report",
+        "Founding 50 recognition",
+        "Optional website and social media spotlight, with your approval",
+        "Founding member certificate"
+      ]
+    });
+  });
+
+  app.post("/api/product/founding50/support", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.founding50) return sendError(res, 404, "This workspace is not part of Founding 50.");
+    const message = requiredText(req.body.message, 4000);
+    if (!message) return sendError(res, 400, "Describe the problem before sending your message.");
+    const saved = await database.prepare(`
+      INSERT INTO product_founding50_support (workspace_id, user_id, message)
+      VALUES ($1, $2, $3) RETURNING id
+    `).get(req.product.workspaceId, req.product.userId, message);
+    try {
+      await notifyFounding50(
+        "Founding 50 workspace support request",
+        `A participant needs help in Relay.\n\nName: ${req.product.email}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\n\nMessage:\n${message}\n\nSupport request ID: ${saved.id}`,
+        req.product.email
+      );
+    } catch (error) {
+      return sendError(res, 502, "Your message was saved, but Relay could not email it. Please try again later.");
+    }
+    return res.status(201).json({ success: true });
+  });
+
+  app.post("/api/product/founding50/spotlight-consent", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.founding50 || req.product.founding50.status === "suspended") {
+      return sendError(res, 404, "This active Founding 50 workspace is not available.");
+    }
+    if (typeof req.body.approved !== "boolean") {
+      return sendError(res, 400, "Choose whether Relay may feature your business.");
+    }
+    const updated = await database.prepare(`
+      UPDATE product_founding50_workspaces
+      SET spotlight_approved_at = CASE
+        WHEN $2 THEN COALESCE(spotlight_approved_at, CURRENT_TIMESTAMP)
+        ELSE NULL
+      END
+      WHERE workspace_id = $1 AND registered_at + INTERVAL '60 days' <= CURRENT_TIMESTAMP
+      RETURNING spotlight_approved_at
+    `).get(req.product.workspaceId, req.body.approved);
+    if (!updated) return sendError(res, 400, "Spotlight approval is available after the 60-day trial.");
+    return res.json({ success: true, approved: Boolean(updated.spotlight_approved_at) });
+  });
+
+  app.post("/api/product/founding50/feedback", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.founding50 || req.product.founding50.trialEnded) {
+      return sendError(res, 403, "Feedback is available to active Founding 50 workspaces.");
+    }
+    const implementationId = validId(req.body.implementationId);
+    const feedback = requiredText(req.body.feedback, 4000);
+    const publicationConsent = req.body.publicationConsent === true;
+    if (!implementationId || !feedback) return sendError(res, 400, "Feedback is required.");
+    const completeImplementation = await database.prepare(`
+      SELECT implementation.customer_name
+      FROM product_implementations implementation
+      WHERE implementation.id = $1 AND implementation.workspace_id = $2
+        AND EXISTS (
+          SELECT 1 FROM product_implementation_steps step
+          WHERE step.implementation_id = implementation.id
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM product_implementation_steps step
+          WHERE step.implementation_id = implementation.id AND step.status <> 'done'
+        )
+    `).get(implementationId, req.product.workspaceId);
+    if (!completeImplementation) return sendError(res, 400, "Feedback can be sent after all tasks in the implementation are complete.");
+    const saved = await database.prepare(`
+      INSERT INTO product_founding50_feedback
+        (workspace_id, implementation_id, feedback, publication_consent)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (workspace_id, implementation_id) DO UPDATE
+      SET feedback = EXCLUDED.feedback, publication_consent = EXCLUDED.publication_consent
+      WHERE product_founding50_feedback.notification_sent_at IS NULL
+      RETURNING id, feedback, publication_consent, notification_sent_at
+    `).get(req.product.workspaceId, implementationId, feedback, publicationConsent);
+    const feedbackRow = saved || await database.prepare(`
+      SELECT id, feedback, publication_consent, notification_sent_at
+      FROM product_founding50_feedback
+      WHERE workspace_id = $1 AND implementation_id = $2
+    `).get(req.product.workspaceId, implementationId);
+    if (feedbackRow.notification_sent_at) {
+      return res.json({ success: true, alreadySubmitted: true });
+    }
+    try {
+      await notifyFounding50(
+        "Founding 50 implementation feedback",
+        `A Founding 50 participant completed an implementation.\n\nAccount: ${req.product.email}\nCompany: ${req.product.workspaceName}\nImplementation: ${completeImplementation.customer_name}\nWorkspace ID: ${req.product.workspaceId}\nPublication consent: ${feedbackRow.publication_consent ? "Yes" : "No"}\n\nFeedback:\n${feedbackRow.feedback}\n\nFeedback ID: ${feedbackRow.id}`,
+        req.product.email
+      );
+    } catch (error) {
+      return sendError(res, 502, "Your feedback was saved, but Relay could not email it. Please contact support so it can be delivered.");
+    }
+    await database.prepare(`
+      UPDATE product_founding50_feedback SET notification_sent_at = CURRENT_TIMESTAMP
+      WHERE id = $1 AND notification_sent_at IS NULL
+    `).run(feedbackRow.id);
+    return res.status(201).json({ success: true });
+  });
+
+  app.post("/api/product/founding50/choice", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.founding50) return sendError(res, 404, "This workspace is not part of Founding 50.");
+    const plan = req.body.plan;
+    if (!["starter", "growth", "custom"].includes(plan)) {
+      return sendError(res, 400, "Choose Starter, Growth, or Custom.");
+    }
+    const row = await database.prepare(`
+      SELECT beta.status, subscription.expires_at,
+        beta.registered_at + INTERVAL '60 days' <= CURRENT_TIMESTAMP AS trial_completed
+      FROM product_founding50_workspaces beta
+      JOIN product_workspace_subscriptions subscription ON subscription.workspace_id = beta.workspace_id
+      WHERE beta.workspace_id = $1
+    `).get(req.product.workspaceId);
+    if (!row || row.status === "suspended" || !row.trial_completed || Date.parse(row.expires_at) > Date.now()) {
+      return sendError(res, 400, "Plan selection is available when the 60-day trial ends.");
+    }
+    await database.prepare(`
+      UPDATE product_founding50_workspaces
+      SET status = 'conversion_requested', selected_plan = $2, choice_at = CURRENT_TIMESTAMP
+      WHERE workspace_id = $1
+    `).run(req.product.workspaceId, plan);
+    try {
+      await notifyFounding50(
+        "Founding 50 plan selected",
+        `A participant requested to continue their existing Relay workspace.\n\nAccount: ${req.product.email}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\nSelected plan: ${plan}\n\nActivate only after payment is confirmed. Preserve this workspace and its history.`,
+        req.product.email
+      );
+    } catch (error) {
+      return sendError(res, 502, "Your plan choice was saved, but Relay could not send the notification. Contact support to complete the request.");
+    }
+    return res.json({ success: true, message: "Your selected plan was sent to Relay. Your workspace and history are retained; access resumes after payment is confirmed." });
+  });
+
+  app.post("/api/product/founding50/delete", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.founding50 || req.body.confirmation !== "DELETE") {
+      return sendError(res, 400, "Confirm permanent workspace deletion by typing DELETE.");
+    }
+    const user = await database.prepare("SELECT password_hash FROM product_users WHERE id = $1")
+      .get(req.product.userId);
+    if (!user || !(await checkPassword(req.body.password || "", user.password_hash))) {
+      return sendError(res, 401, "Your password is incorrect. The workspace has not been deleted.");
+    }
+    await database.transaction(async () => {
+      await database.prepare("DELETE FROM product_workspaces WHERE id = $1").run(req.product.workspaceId);
+      const membership = await database.prepare(
+        "SELECT 1 FROM product_memberships WHERE user_id = $1 LIMIT 1"
+      ).get(req.product.userId);
+      if (!membership) await database.prepare("DELETE FROM product_users WHERE id = $1").run(req.product.userId);
+    });
+    clearSessionCookie(res, isProduction);
+    return res.json({ success: true });
+  });
 
   app.get("/api/product/me", requireSession, (req, res) => {
     const justonecx = createJustOneCXIdentity(req.product.userId, req.product.workspaceId);
@@ -2541,7 +2970,8 @@ function installProductRoutes(app, db, isProduction) {
         role: req.product.role,
         capabilities: req.product.capabilities,
         subscriptionExpiresAt: req.product.subscriptionExpiresAt,
-        plan: req.product.planDetails
+        plan: req.product.planDetails,
+        ...(req.product.founding50 ? { founding50: req.product.founding50 } : {})
       },
       ...(justonecx ? { justonecx } : {})
     });
@@ -4186,6 +4616,11 @@ function installProductRoutes(app, db, isProduction) {
             ($2 = 'hubspot' AND subscription.plan IN ('growth', 'custom'))
             OR ($2 = 'salesforce' AND subscription.plan = 'custom')
           )
+          AND NOT EXISTS (
+            SELECT 1 FROM product_founding50_workspaces beta
+            WHERE beta.workspace_id = integration_state.workspace_id
+              AND beta.status <> 'converted'
+          )
       `).get(hashToken(stateToken), provider);
       if (!pending) return redirectToSettings("connect_failed");
       const consumed = await database.prepare(
@@ -5044,6 +5479,20 @@ function installProductRoutes(app, db, isProduction) {
           }));
         }
       }
+      const founding50SeatsReleased = await database.prepare(`
+        WITH suspended AS (
+          UPDATE product_founding50_workspaces
+          SET status = 'suspended'
+          WHERE status = 'active'
+            AND registered_at + INTERVAL '55 days' > CURRENT_TIMESTAMP
+            AND last_active_at <= CURRENT_TIMESTAMP - INTERVAL '7 days'
+          RETURNING workspace_id
+        )
+        UPDATE product_workspace_subscriptions subscription
+        SET expires_at = CURRENT_TIMESTAMP
+        FROM suspended
+        WHERE subscription.workspace_id = suspended.workspace_id
+      `).run();
       return res.json({
         processed,
         failures,
@@ -5058,7 +5507,8 @@ function installProductRoutes(app, db, isProduction) {
         salesforceImportFailures,
         engineeringIssuesCompleted,
         engineeringIssueFailures,
-        confidencePulsesDeleted: expiredConfidencePulses.changes
+        confidencePulsesDeleted: expiredConfidencePulses.changes,
+        founding50SeatsReleased: founding50SeatsReleased.changes
       });
     });
 

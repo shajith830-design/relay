@@ -26,6 +26,7 @@ import crmImportReviewDraftsMigration from "./migrations/023_crm_import_review_d
 import customerConfidencePulsesMigration from "./migrations/024_customer_confidence_pulses.sql";
 import explainableDelayEconomicsMigration from "./migrations/025_explainable_delay_economics.sql";
 import phaseFivePlaybookLearningMigration from "./migrations/026_phase5_playbook_learning.sql";
+import founding50BetaMigration from "./migrations/027_founding50_beta.sql";
 
 const backendPaths = [
   "/api",
@@ -94,7 +95,8 @@ async function getBackendHandler(env) {
     "023_crm_import_review_drafts.sql": crmImportReviewDraftsMigration,
     "024_customer_confidence_pulses.sql": customerConfidencePulsesMigration,
     "025_explainable_delay_economics.sql": explainableDelayEconomicsMigration,
-    "026_phase5_playbook_learning.sql": phaseFivePlaybookLearningMigration
+    "026_phase5_playbook_learning.sql": phaseFivePlaybookLearningMigration,
+    "027_founding50_beta.sql": founding50BetaMigration
   };
 
   handlerPromise ??= (async () => {

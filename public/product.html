@@ -174,6 +174,10 @@
         <div class="topbar-title"><span class="eyebrow" id="view-eyebrow">Your workspace</span><h1 id="view-title" tabindex="-1">Overview</h1></div>
         <button id="refresh-button" class="button secondary" type="button">Refresh</button>
       </header>
+      <aside class="founding50-countdown" id="founding50-countdown" role="timer" aria-live="off" hidden>
+        <span><strong>Founding 50 free period</strong> · Ray returns after payment; integrations follow your paid plan</span>
+        <time id="founding50-countdown-value" aria-label="Time remaining in your 60-day Founding 50 trial"></time>
+      </aside>
       <p class="global-status" id="global-status" role="status" aria-live="polite"></p>
       <section class="panel plan-summary" id="plan-summary" aria-labelledby="plan-summary-title" hidden>
         <div class="panel-heading"><div><p class="eyebrow">Workspace subscription</p><h2 id="plan-summary-title"></h2><p id="plan-summary-description"></p></div><a class="button secondary" href="pricing.html">View plans</a></div>
@@ -298,7 +302,7 @@
             <p>Email reminders and customer invitations require the email service to be configured for your workspace. Check the connection status in Relay; sample-workspace changes do not contact HubSpot or send email.</p>
             <button class="button secondary" type="button" data-go="settings">Open Settings</button>
           </section>
-          <section class="panel guide-step" aria-labelledby="guide-help-title">
+          <section class="panel guide-step" id="guide-ray-step" aria-labelledby="guide-help-title">
             <p class="guide-step-label">Any time</p>
             <h3 id="guide-help-title">Ask Ray when you need a pointer</h3>
             <p>Open Ray from the button in the lower corner to review workspace status, find blocked or overdue tasks, and get prioritized next steps. Give an exact quoted task title to set its status, assign it to a teammate by exact email, or set/clear its due date. These explicit internal changes are audited; blocked, prerequisite-dependent, and change-order-locked status changes are protected. Ray uses Relay-local rules and tools, not an external AI service; customer messages, provider actions, financial changes, approvals, and destructive actions are not autonomous.</p>
@@ -1180,6 +1184,31 @@
         </section>
       </section>
       <footer class="app-footer">Relay helps teams run clear, dependable customer implementations.</footer>
+      <div class="founding50-help-widget" id="founding50-help-widget" hidden>
+        <section class="founding50-help-panel" id="founding50-help-panel" aria-labelledby="founding50-help-title" hidden>
+          <h2 id="founding50-help-title">Founding 50 support</h2>
+          <p>Tell us what problem you are facing. Your message will be sent to Relay support.</p>
+          <form id="founding50-support-form">
+            <label for="founding50-support-message">How can we help?</label>
+            <textarea id="founding50-support-message" name="message" maxlength="4000" required></textarea>
+            <button class="button primary" type="submit">Send to Relay</button>
+            <p id="founding50-support-status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+        <button class="help-launcher" id="founding50-help-open" type="button" aria-expanded="false" aria-controls="founding50-help-panel">Get help</button>
+      </div>
+      <dialog id="founding50-feedback-dialog" aria-labelledby="founding50-feedback-title">
+        <form id="founding50-feedback-form">
+          <p class="eyebrow">FOUNDING 50 · REQUIRED</p>
+          <h2 id="founding50-feedback-title">How did this implementation go?</h2>
+          <p id="founding50-feedback-implementation"></p>
+          <label for="founding50-feedback-text">Share your feedback before continuing. This is required for every completed implementation.</label>
+          <textarea id="founding50-feedback-text" name="feedback" maxlength="4000" required></textarea>
+          <label class="checkbox-label"><input id="founding50-publication-consent" type="checkbox" name="publicationConsent"> Relay may contact me separately about approving a public testimonial. This is optional and does not grant automatic publishing permission.</label>
+          <button class="button primary" type="submit">Submit required feedback</button>
+          <p id="founding50-feedback-status" role="status" aria-live="polite"></p>
+        </form>
+      </dialog>
     </main>
     <div class="help-widget" id="help-widget">
       <section class="help-panel" id="help-panel" aria-labelledby="help-title" hidden>

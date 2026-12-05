@@ -122,6 +122,8 @@ html.auth-session-checking #session-loading-screen { display: grid; }
 .signout span { overflow: hidden; color: var(--sidebar-muted); font-size: 11px; font-weight: 400; text-overflow: ellipsis; }
 .main-content { max-width: 1720px; min-width: 0; min-height: 100vh; margin-left: 258px; padding: 28px clamp(22px, 3.2vw, 54px) 24px; }
 .topbar { position: sticky; top: 0; z-index: 3; display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 18px; margin: -28px calc(clamp(22px, 3.2vw, 54px) * -1) 23px; border-bottom: 1px solid var(--line); padding: 10px clamp(22px, 3.2vw, 54px); background: color-mix(in srgb, var(--paper) 94%, transparent); backdrop-filter: blur(12px); }
+.founding50-countdown { position: sticky; top: 68px; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: -23px calc(clamp(22px, 3.2vw, 54px) * -1) 23px; border-bottom: 1px solid #c8dff2; padding: 10px clamp(22px, 3.2vw, 54px); background: #eaf3ff; color: #12355b; font-size: 12px; }
+.founding50-countdown time { flex: 0 0 auto; font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 800; white-space: nowrap; }
 .topbar-title { min-width: 0; margin-right: auto; }
 .topbar h1 { margin: 3px 0 0; font-size: 24px; letter-spacing: -.035em; }
 .mobile-nav-toggle { display: none; }
@@ -752,6 +754,7 @@ html.auth-session-checking #session-loading-screen { display: grid; }
   .sidebar-backdrop:not([hidden]) { position: fixed; inset: 0; z-index: 4; display: block; border: 0; background: rgb(15 23 42 / 38%); }
   .main-content { margin-left: 0; padding: 18px 14px; }
   .topbar { top: 0; min-height: 62px; margin: -18px -14px 18px; padding: 8px 14px; }
+  .founding50-countdown { top: 62px; align-items: flex-start; flex-direction: column; gap: 3px; margin: -18px -14px 18px; padding: 8px 14px; }
   .topbar { justify-content: flex-start; gap: 10px; }
   .topbar-title { flex: 1; }
   .topbar h1 { font-size: 23px; }
@@ -1069,3 +1072,12 @@ html.auth-session-checking #session-loading-screen { display: grid; }
   .welcome-card::before, .getting-started-step.current .getting-started-check, .attention-chip.blocked::before, .attention-chip.overdue::before { animation: none; }
   .step-card:hover, .workspace-overview-metric:hover, .nav-item:hover { transform: none; }
 }
+.founding50-help-widget { position: fixed; right: 22px; bottom: 22px; z-index: 25; display: grid; justify-items: end; gap: 12px; }
+.founding50-help-panel { width: min(390px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 18px 48px rgb(22 46 58 / 20%); }
+.founding50-help-panel textarea, #founding50-feedback-dialog textarea { display: block; width: 100%; min-height: 120px; margin: 8px 0 12px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+#founding50-feedback-dialog { width: min(560px, calc(100vw - 32px)); max-height: 90vh; overflow: auto; padding: 26px; border: 1px solid var(--line); border-radius: 16px; color: var(--ink); background: var(--surface); box-shadow: 0 22px 70px rgb(0 0 0 / 28%); }
+#founding50-feedback-dialog::backdrop { background: rgb(10 28 38 / 62%); }
+#founding50-feedback-dialog form { display: grid; gap: 12px; }
+#founding50-feedback-dialog label { line-height: 1.5; }
+#founding50-feedback-dialog .checkbox-label { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; }
+#founding50-feedback-dialog .checkbox-label input { margin-top: 4px; }
