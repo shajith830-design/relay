@@ -105,6 +105,9 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   const foundingPage = readFileSync(path.join(publicDir, "founding50.html"), "utf8");
   const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
   const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
+  assert.match(foundingPage, /#founding-register-form\s*\{\s*display:\s*grid/);
+  assert.match(foundingPage, /\.founding-form \.field\s*\{[^}]*border:\s*0/s);
+  assert.match(foundingPage, /@media \(max-width: 560px\)[^{]*\{[^}]*#founding-register-form\s*\{[^}]*grid-template-columns:\s*1fr/s);
   assert.match(foundingPage, /Personalised customer onboarding audit/);
   assert.match(foundingPage, /Integrations and Ray are unavailable during the free 60 days/i);
   assert.match(foundingPage, /Custom workflow template/);

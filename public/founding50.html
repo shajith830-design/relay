@@ -16,15 +16,48 @@
     .founding-card h2 { margin-top: 0; }
     .founding-list { padding-left: 1.25rem; }
     .founding-list li { margin: 0 0 14px; }
-    .founding-form .field { margin: 0 0 16px; }
-    .founding-form input, .founding-form select { width: 100%; min-height: 44px; padding: 10px 12px; }
+    .founding-form .field {
+      min-height: 0;
+      margin: 0 0 16px;
+      border: 0;
+      border-radius: 0;
+      padding: 0;
+      background: transparent;
+    }
+    .founding-form .field label { display: block; margin-bottom: 6px; color: #334155; font-size: 14px; font-weight: 650; }
+    .founding-form input, .founding-form select {
+      width: 100%;
+      min-height: 46px;
+      border: 1px solid #cbd5e1;
+      border-radius: 9px;
+      padding: 10px 12px;
+      background: #fff;
+      color: #172033;
+      font: inherit;
+      font-size: 15px;
+    }
+    .founding-form input:focus-visible, .founding-form select:focus-visible, .founding-password button:focus-visible {
+      outline: 3px solid rgb(2 132 199 / 35%);
+      outline-offset: 2px;
+    }
+    .founding-form input:-webkit-autofill, .founding-form input:-webkit-autofill:hover, .founding-form input:-webkit-autofill:focus {
+      -webkit-text-fill-color: #172033;
+      box-shadow: 0 0 0 1000px #fff inset;
+      transition: background-color 5000s ease-in-out 0s;
+    }
+    .founding-form .field small { display: block; margin-top: 6px; color: #64748b; font-size: 12px; line-height: 1.45; }
+    #founding-register-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px; }
+    #founding-register-form .field { margin: 0 0 14px; }
+    #founding-register-form .founding-field-full, #founding-register-form > .button, #founding-register-form > .founding-status { grid-column: 1 / -1; }
     .founding-form .button { width: 100%; }
     .founding-status { min-height: 1.5em; }
     .founding-ended { max-width: 680px; margin: 0 auto; }
     .founding-delete { margin-top: 28px; padding-top: 20px; border-top: 1px solid #dce5ef; }
     .founding-password { display: flex; gap: 8px; }
     .founding-password input { flex: 1; min-width: 0; }
+    .founding-password button { min-width: 64px; border: 1px solid #cbd5e1; border-radius: 9px; padding: 0 12px; background: #f8fafc; color: #172033; font: inherit; cursor: pointer; }
     @media (max-width: 760px) { .founding-layout { grid-template-columns: 1fr; gap: 24px; } }
+    @media (max-width: 560px) { #founding-register-form { grid-template-columns: 1fr; gap: 0; } }
   </style>
 </head>
 <body>
@@ -52,10 +85,10 @@
         <form class="founding-form" id="founding-register-form">
           <div class="field"><label for="founding-name">Your name</label><input id="founding-name" name="name" maxlength="120" autocomplete="name" required></div>
           <div class="field"><label for="founding-company">Business name</label><input id="founding-company" name="company" maxlength="160" autocomplete="organization" required></div>
-          <div class="field"><label for="founding-source">Where did you hear about this offer?</label><input id="founding-source" name="discoverySource" maxlength="200" required></div>
+          <div class="field founding-field-full"><label for="founding-source">Where did you hear about this offer?</label><input id="founding-source" name="discoverySource" maxlength="200" required></div>
           <div class="field"><label for="founding-username">Create a unique username</label><input id="founding-username" name="username" minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="username" required><small>Use 3–32 letters, numbers, dots, underscores or hyphens.</small></div>
           <div class="field"><label for="founding-email">Contact email <span class="optional">Optional</span></label><input id="founding-email" name="email" type="email" maxlength="254" autocomplete="email"><small>Only used for password recovery or if Relay needs to reply to your support request.</small></div>
-          <div class="field"><label for="founding-password">Create password (12 characters minimum)</label><div class="founding-password"><input id="founding-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required><button type="button" id="founding-password-toggle" aria-pressed="false">Show</button></div></div>
+          <div class="field founding-field-full"><label for="founding-password">Create password (12 characters minimum)</label><div class="founding-password"><input id="founding-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required><button type="button" id="founding-password-toggle" aria-pressed="false">Show</button></div></div>
           <button class="button primary" id="founding-register-button" type="submit">Create my free workspace</button>
           <p class="founding-status" id="founding-register-status" role="status" aria-live="polite"></p>
         </form>
