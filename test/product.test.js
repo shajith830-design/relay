@@ -1309,9 +1309,13 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   const createdImplementation = await request(`/api/product/implementations/${implementationId}`, { cookie: ownerCookie });
   assert.equal(createdImplementation.data.implementation.escalation_email, "");
   assert.equal(createdImplementation.data.implementation.escalation_delay_days, 5);
-  assert.equal(createdImplementation.data.implementation.steps[0].assignee_user_id, ownerId);
-  assert.equal(createdImplementation.data.implementation.steps[1].assignee_user_id, teammateId);
-  assert.equal(createdImplementation.data.implementation.steps[1].assignee_email, "teammate@relaytest.example");
+  const configuredImplementationStep = createdImplementation.data.implementation.steps
+    .find((step) => step.title === "Configure workspace");
+  const launchImplementationStep = createdImplementation.data.implementation.steps
+    .find((step) => step.title === "Prepare launch");
+  assert.equal(configuredImplementationStep.assignee_user_id, ownerId);
+  assert.equal(launchImplementationStep.assignee_user_id, teammateId);
+  assert.equal(launchImplementationStep.assignee_email, "teammate@relaytest.example");
   const sow = await request(`/api/product/implementations/${implementationId}/sow`, {
     method: "PATCH",
     cookie: ownerCookie,
@@ -2587,7 +2591,7 @@ test("HubSpot and Salesforce imports are deduplicated and the opt-in pilot waits
     password: "crm-import-test-password",
     workspaceName: `CRM legacy test ${suffix}`
   });
-  const legacyTemplate = await createCrmTestTemplate(legacyAccount);
+  const legacyTemplate = await createCrmTestTemplate(legacyAccount, baseUrl, legacyAccount.user.id);
   await configureCrmTestIntegrations(legacyAccount, legacyTemplate);
   const emailCountBeforeLegacySync = emailMessages.length;
 
@@ -2648,7 +2652,7 @@ test("HubSpot and Salesforce imports are deduplicated and the opt-in pilot waits
     password: "crm-import-test-password",
     workspaceName: `CRM review pilot ${suffix}`
   });
-  const pilotTemplate = await createCrmTestTemplate(pilotAccount);
+  const pilotTemplate = await createCrmTestTemplate(pilotAccount, baseUrl, pilotAccount.user.id);
   await configureCrmTestIntegrations(pilotAccount, pilotTemplate);
   const pilotServer = await startAuxiliaryServer({
     CRM_IMPORT_REVIEW_WORKSPACE_IDS: String(pilotAccount.workspace.id)
@@ -2973,7 +2977,7 @@ test("public pages and the inquiry app remain available", {
   assert.match(relayHelpReply("My client says the setup link is invalid. What should I do?"), /create a replacement customer link/i);
   assert.match(relayHelpReply("What should I ask my customer to provide before kickoff?"), /Ask only for information needed/i);
   assert.match(relayHelpReply("How can I see what needs doing next for one customer?"), /Open Overview.*open Implementations/i);
-  assert.match(relayHelpReply("What is the capital of France?"), /don’t have a matching built-in answer yet/i);
+  assert.match(relayHelpReply("What is the capital of France?"), /don’t have a matching answer yet/i);
   assert.doesNotMatch(productScript, /Demo answer:/);
   const pricingPage = await fetch(`${baseUrl}/pricing.html`).then((response) => response.text());
   assert.match(pricingPage, /₹2,999/);
