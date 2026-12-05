@@ -2344,13 +2344,14 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(outOfScopeReply.response.status, 200);
   assert.equal(outOfScopeReply.data.message.content, relayHelpReply(outOfScopeQuestion));
   assert.match(outOfScopeReply.data.message.content, /don’t have a matching answer yet/i);
+  const ownerHelpMessageCountBeforeClear = (await request("/api/product/help-chat", { cookie: ownerCookie })).data.messages.length;
   const clearOwnHelpHistory = await request("/api/product/help-chat", {
     method: "DELETE",
     cookie: otherCookie
   });
   assert.equal(clearOwnHelpHistory.response.status, 200);
   assert.deepEqual((await request("/api/product/help-chat", { cookie: otherCookie })).data, { messages: [] });
-  assert.equal((await request("/api/product/help-chat", { cookie: ownerCookie })).data.messages.length, 56);
+  assert.equal((await request("/api/product/help-chat", { cookie: ownerCookie })).data.messages.length, ownerHelpMessageCountBeforeClear);
   const crossWorkspaceAssignment = await request(`/api/product/processes/${processId}/steps/${firstProcessStepId}`, {
     method: "PATCH",
     cookie: otherCookie,
