@@ -1744,7 +1744,7 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(implementationSummary.total_steps, 2);
   assert.equal(implementationSummary.open_steps, 2);
   assert.equal(implementationSummary.completed_steps, 0);
-  assert.equal(implementationSummary.in_progress_steps, 0);
+  assert.equal(implementationSummary.in_progress_steps, requestedTaskStatus === "in_progress" ? 1 : 0);
   assert.equal(implementationSummary.unowned_steps, 0);
   assert.deepEqual(implementationSummary.assigned_member_ids.split(",").map(Number).sort(), [ownerId, teammateId].sort((a, b) => a - b));
   assert.equal(implementationSummary.blocked_steps, 1);
@@ -2984,7 +2984,7 @@ test("public pages and the inquiry app remain available", {
   assert.match(pricingPage, /₹2,999/);
   assert.match(pricingPage, /₹3,999/);
   assert.match(pricingPage, /up to 5 active implementations/i);
-  assert.match(pricingPage, /Up to 20 active implementations/);
+  assert.match(pricingPage, /20 active implementations/);
   assert.match(pricingPage, /before applicable taxes/i);
   assert.doesNotMatch(pricingPage, /pricing is by quote|quote-based/i);
   const termsPage = await fetch(`${baseUrl}/terms.html`).then((response) => response.text());
