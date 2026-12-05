@@ -2343,7 +2343,7 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   });
   assert.equal(outOfScopeReply.response.status, 200);
   assert.equal(outOfScopeReply.data.message.content, relayHelpReply(outOfScopeQuestion));
-  assert.match(outOfScopeReply.data.message.content, /don’t have a matching built-in answer yet/i);
+  assert.match(outOfScopeReply.data.message.content, /don’t have a matching answer yet/i);
   const clearOwnHelpHistory = await request("/api/product/help-chat", {
     method: "DELETE",
     cookie: otherCookie
