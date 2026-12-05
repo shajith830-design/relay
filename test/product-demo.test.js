@@ -97,8 +97,11 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   assert.doesNotMatch(homePage, /id="(?:delay-estimator-form|calm-range|nudge-writer-form)"|relay-product-tour|home-pricing-section/);
   assert.match(homePage, /₹2,999\/month for 5 active implementations/);
   assert.doesNotMatch(homePage, /₹600 per active implementation/);
-  assert.match(homePage, /Founding 50:.*60 days of free Relay access/);
-  assert.match(homePage, /href="\/founding50\.html">Read more/);
+  assert.match(homePage, /LIMITED TO 50 FOUNDING BUSINESSES/);
+  assert.match(homePage, /60 days of Relay, free - plus hands-on onboarding support/);
+  assert.match(homePage, /personali[sz]ed onboarding audit/);
+  assert.match(homePage, /No payment details or email required to sign up/);
+  assert.match(homePage, /class="founding-offer-link" href="\/founding50\.html">Read more/);
   const foundingPage = readFileSync(path.join(publicDir, "founding50.html"), "utf8");
   const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
   const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
@@ -106,7 +109,15 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   assert.match(foundingPage, /Integrations and Ray are unavailable during the free 60 days/i);
   assert.match(foundingPage, /Custom workflow template/);
   assert.match(foundingPage, /name="discoverySource"/);
-  assert.match(foundingPage, /no payment details are collected at signup/i);
+  assert.match(foundingPage, /no payment details or existing Relay account are required/i);
+  assert.match(foundingPage, /name="username"[^>]*autocomplete="username" required/);
+  assert.match(foundingPage, /name="email" type="email" maxlength="254" autocomplete="email">/);
+  assert.match(foundingPage, /Contact email <span class="optional">Optional/);
+  assert.doesNotMatch(foundingPage, /Already have a Relay account/);
+  assert.match(foundingPage, /No Gmail or other email address is required/);
+  assert.match(productHtml, /id="auth-email" name="email" type="text"/);
+  assert.match(productHtml, /No email address is needed/);
+  assert.match(productScript, /identifier: form\.get\("email"\)/);
   assert.match(productHtml, /id="founding50-countdown"[^>]*role="timer"/);
   assert.match(productHtml, /id="founding50-countdown-value"/);
   assert.match(productScript, /getElementById\("guide-ray-step"\)\.hidden = isFounding50/);
@@ -115,6 +126,7 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
 
 test("Founding 50 migration is bundled for Worker deployments and retains submitted data", () => {
   const migration = readFileSync(path.join(__dirname, "..", "migrations", "027_founding50_beta.sql"), "utf8");
+  const usernameMigration = readFileSync(path.join(__dirname, "..", "migrations", "028_founding50_usernames.sql"), "utf8");
   const worker = readFileSync(path.join(__dirname, "..", "cloudflare-worker.mjs"), "utf8");
   assert.match(migration, /product_founding50_workspaces/);
   assert.match(migration, /product_founding50_benefits/);
@@ -122,6 +134,10 @@ test("Founding 50 migration is bundled for Worker deployments and retains submit
   assert.match(migration, /UNIQUE \(workspace_id, implementation_id\)/);
   assert.match(migration, /publication_consent BOOLEAN NOT NULL DEFAULT FALSE/);
   assert.match(worker, /027_founding50_beta\.sql/);
+  assert.match(usernameMigration, /ALTER COLUMN email DROP NOT NULL/);
+  assert.match(usernameMigration, /ADD COLUMN username TEXT/);
+  assert.match(usernameMigration, /lower\(COALESCE\(username, email\)\)/);
+  assert.match(worker, /028_founding50_usernames\.sql/);
 });
 
 test("solutions page maps onboarding friction to supported Relay workflows", () => {

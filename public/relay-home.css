@@ -399,18 +399,24 @@
 
 .founding-offer-banner {
   display: flex;
-  justify-content: center;
+  justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  padding: 11px 20px;
+  gap: 24px;
+  padding: 20px max(20px, calc((100vw - 1180px) / 2));
   color: #12355b;
   background: #eaf3ff;
   font-size: 0.94rem;
-  text-align: center;
 }
-.founding-offer-banner a { color: #0756a5; font-weight: 700; white-space: nowrap; }
-@media (max-width: 600px) {
-  .founding-offer-banner { align-items: flex-start; flex-direction: column; gap: 4px; text-align: left; }
+.founding-offer-copy { max-width: 900px; }
+.founding-offer-copy .eyebrow { margin: 0 0 5px; color: #0756a5; font-size: 0.76rem; font-weight: 800; letter-spacing: 0.08em; }
+.founding-offer-copy h2 { margin: 0 0 6px; font-size: clamp(1.15rem, 2.2vw, 1.65rem); line-height: 1.25; }
+.founding-offer-copy p { margin: 4px 0; }
+.founding-offer-copy .founding-offer-note { color: #435b76; font-size: 0.86rem; }
+.founding-offer-banner .founding-offer-link { flex: 0 0 auto; padding: 10px 14px; border: 1px solid #8cb8e6; border-radius: 8px; background: #fff; color: #0756a5; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.founding-offer-banner .founding-offer-link:focus-visible { outline: 3px solid #0756a5; outline-offset: 3px; }
+.founding-offer-banner .founding-offer-link:hover { background: #f5f9ff; }
+@media (max-width: 760px) {
+  .founding-offer-banner { align-items: flex-start; flex-direction: column; gap: 12px; padding: 18px 20px; }
 }
 
 @keyframes circuit-signal-pulse-vertical { 0% { transform: translateY(0) scale(.8); opacity: 0; } 16% { opacity: 1; } 100% { transform: translateY(17px) scale(1); opacity: 0; } }

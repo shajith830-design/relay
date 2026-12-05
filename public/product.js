@@ -559,7 +559,7 @@ function showProduct() {
   state.activeTimeTimer = loadTaskTimer();
   updateTaskTimerDisplay();
   document.getElementById("workspace-name-display").textContent = state.workspace.name;
-  document.getElementById("user-email").textContent = state.user.email;
+  document.getElementById("user-email").textContent = state.user.email || state.user.username || "";
   scheduleSubscriptionExpiry(state.workspace.subscriptionExpiresAt);
 }
 
@@ -3419,7 +3419,8 @@ document.querySelectorAll("[data-password-toggle]").forEach((button) => {
   });
 });
 document.getElementById("forgot-password").addEventListener("click", () => {
-  document.getElementById("reset-email").value = document.getElementById("auth-email").value;
+  const identifier = document.getElementById("auth-email").value;
+  document.getElementById("reset-email").value = identifier.includes("@") ? identifier : "";
   showPasswordResetPanel("password-reset-request");
 });
 document.getElementById("back-to-sign-in").addEventListener("click", () => setAuthMode("login"));
@@ -3489,7 +3490,7 @@ authForm.addEventListener("submit", async (event) => {
     const data = await api(endpoint, {
       method: "POST",
       body: {
-        email: form.get("email"),
+        identifier: form.get("email"),
         password: form.get("password"),
         inviteToken: state.inviteToken || undefined
       }

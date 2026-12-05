@@ -3155,7 +3155,7 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
       name: "Founding Participant",
       company: "Founding Test Company",
       discoverySource: "Relay test suite",
-      email: "founding50@relaytest.example",
+      username: "founding-participant",
       password: "founding50-test-password"
     }
   });
@@ -3163,6 +3163,25 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   const cookie = registration.response.headers.get("set-cookie").split(";")[0];
   const session = await request("/api/product/me", { cookie });
   assert.equal(session.response.status, 200);
+  assert.equal(session.data.user.username, "founding-participant");
+  assert.equal(session.data.user.email, null);
+  const duplicateUsername = await request("/api/product/founding50/register", {
+    method: "POST",
+    body: {
+      name: "Another Participant",
+      company: "Another Company",
+      discoverySource: "Relay test suite",
+      username: "FOUNDING-PARTICIPANT",
+      password: "another-test-password"
+    }
+  });
+  assert.equal(duplicateUsername.response.status, 409);
+  assert.match(duplicateUsername.data.error, /username is already in use/i);
+  const usernameLogin = await request("/api/product/auth/login", {
+    method: "POST",
+    body: { identifier: "FOUNDING-PARTICIPANT", password: "founding50-test-password" }
+  });
+  assert.equal(usernameLogin.response.status, 200, JSON.stringify(usernameLogin.data));
   assert.equal(session.data.workspace.founding50.status, "active");
   assert.equal(session.data.workspace.plan.code, "custom");
   assert.equal(session.data.workspace.plan.memberLimit, null);
@@ -3179,6 +3198,16 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   assert.ok(initialBetaStatus.data.benefits.every((benefit) =>
     typeof benefit.benefit_key === "string" && Object.hasOwn(benefit, "delivered_at")
   ));
+  const supportRequest = await request("/api/product/founding50/support", {
+    method: "POST",
+    cookie,
+    body: { message: "I need help with my workspace." }
+  });
+  assert.equal(supportRequest.response.status, 201, JSON.stringify(supportRequest.data));
+  assert.equal(emailMessages.at(-1).subject, "Founding 50 workspace support request");
+  assert.match(emailMessages.at(-1).text, /Username: founding-participant/);
+  assert.match(emailMessages.at(-1).text, /Contact email: not provided/);
+  assert.equal(emailMessages.at(-1).reply_to, undefined);
   const betaRecord = await testQuery(`
     SELECT participant_name, company_name, discovery_source
     FROM product_founding50_workspaces WHERE workspace_id = $1
@@ -3233,6 +3262,8 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   assert.equal(feedback.response.status, 201, JSON.stringify(feedback.data));
   assert.equal(emailMessages.at(-1).subject, "Founding 50 implementation feedback");
   assert.match(emailMessages.at(-1).text, /The implementation workflow was clear/);
+  assert.match(emailMessages.at(-1).text, /Username: founding-participant/);
+  assert.equal(emailMessages.at(-1).reply_to, undefined);
   const statusAfterFeedback = await request("/api/product/founding50/status", { cookie });
   assert.deepEqual(statusAfterFeedback.data.pendingFeedback, []);
 

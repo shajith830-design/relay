@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="Join Relay's Founding 50 for 60 days of free access, onboarding guidance, and a custom workflow template.">
+  <meta name="description" content="Join Relay's Founding 50 for 60 days of free access, a personalised onboarding audit, custom workflow template, and business improvement report.">
   <title>Founding 50 | Relay</title>
   <link rel="icon" type="image/png" href="/relayautomation-favicon.png">
   <link rel="stylesheet" href="/relay.css">
@@ -33,7 +33,7 @@
       <section>
         <p class="eyebrow">RELAY · FOUNDING 50</p>
         <h1>Run your real workflow in Relay for 60 days, free.</h1>
-        <p>Get a separate Relay workspace with full workflow feature access and no normal plan limits. <strong>Integrations and Ray are unavailable during the free 60 days. Ray returns when paid access begins; integrations are available according to the paid plan you choose after payment is confirmed.</strong> No payment details are collected at signup. Each workspace is for one participating business; invited teammates do not use another Founding 50 seat.</p>
+        <p>Get a separate Relay workspace with full workflow feature access and no normal plan limits. <strong>Integrations and Ray are unavailable during the free 60 days. Ray returns when paid access begins; integrations are available according to the paid plan you choose after payment is confirmed.</strong> No payment details or existing Relay account are required. Create a unique username and password to enter your workspace. Contact email is optional and used only for password recovery or support follow-up. Each workspace is for one participating business; invited teammates do not use another Founding 50 seat.</p>
         <h2>Founding 50 benefits</h2>
         <ol class="founding-list">
           <li><strong>60 days of free Relay access</strong> to experience a live B2B SaaS workspace.</li>
@@ -53,12 +53,13 @@
           <div class="field"><label for="founding-name">Your name</label><input id="founding-name" name="name" maxlength="120" autocomplete="name" required></div>
           <div class="field"><label for="founding-company">Business name</label><input id="founding-company" name="company" maxlength="160" autocomplete="organization" required></div>
           <div class="field"><label for="founding-source">Where did you hear about this offer?</label><input id="founding-source" name="discoverySource" maxlength="200" required></div>
-          <div class="field"><label for="founding-email">Work email</label><input id="founding-email" name="email" type="email" maxlength="254" autocomplete="email" required></div>
+          <div class="field"><label for="founding-username">Create a unique username</label><input id="founding-username" name="username" minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="username" required><small>Use 3–32 letters, numbers, dots, underscores or hyphens.</small></div>
+          <div class="field"><label for="founding-email">Contact email <span class="optional">Optional</span></label><input id="founding-email" name="email" type="email" maxlength="254" autocomplete="email"><small>Only used for password recovery or if Relay needs to reply to your support request.</small></div>
           <div class="field"><label for="founding-password">Create password (12 characters minimum)</label><div class="founding-password"><input id="founding-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required><button type="button" id="founding-password-toggle" aria-pressed="false">Show</button></div></div>
           <button class="button primary" id="founding-register-button" type="submit">Create my free workspace</button>
           <p class="founding-status" id="founding-register-status" role="status" aria-live="polite"></p>
         </form>
-        <p>Already have a Relay account? <a href="/product.html">Sign in</a></p>
+        <p>Your username and password are created just for this workspace. After signup, Relay opens your workspace automatically. <strong>No Gmail or other email address is required.</strong></p>
       </section>
     </div>
     <section class="founding-card founding-ended" id="founding-ended" hidden>

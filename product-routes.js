@@ -2111,15 +2111,21 @@ function installProductRoutes(app, db, isProduction) {
   app.post("/api/product/founding50/register", sameOrigin,
     limitRequests("founding50-register", 10, 60 * 60 * 1000, "Too many applications. Try again later."),
     async (req, res) => {
-      const email = requiredText(req.body.email, 254).toLowerCase();
+      const username = requiredText(req.body.username, 32).toLowerCase();
+      const emailInput = req.body.email;
+      const contactEmail = typeof emailInput === "string" ? emailInput.trim().toLowerCase() : "";
+      const contactEmailInvalid = emailInput !== undefined && emailInput !== null && emailInput !== ""
+        && (typeof emailInput !== "string" || !contactEmail || contactEmail.length > 254
+          || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail));
       const password = typeof req.body.password === "string" ? req.body.password : "";
       const participantName = requiredText(req.body.name, 120);
       const companyName = requiredText(req.body.company, 160);
       const discoverySource = requiredText(req.body.discoverySource, 200);
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username)
+        || contactEmailInvalid
         || password.length < 12 || password.length > 128
         || !participantName || !companyName || !discoverySource) {
-        return sendError(res, 400, "Enter your name, company, how you heard about Relay, a valid email, and a password of at least 12 characters.");
+        return sendError(res, 400, "Enter your name, company, how you heard about Relay, a username (3-32 letters, numbers, dots, underscores or hyphens), and a password of at least 12 characters. Contact email is optional.");
       }
 
       try {
@@ -2136,9 +2142,9 @@ function installProductRoutes(app, db, isProduction) {
             throw error;
           }
           const user = await database.prepare(`
-            INSERT INTO product_users (email, password_hash) VALUES ($1, $2)
-            RETURNING id, email
-          `).get(email, passwordHash);
+            INSERT INTO product_users (username, email, password_hash) VALUES ($1, $2, $3)
+            RETURNING id, username, email
+          `).get(username, contactEmail || null, passwordHash);
           const workspace = await database.prepare(`
             INSERT INTO product_workspaces (name) VALUES ($1) RETURNING id, name
           `).get(companyName);
@@ -2185,7 +2191,11 @@ function installProductRoutes(app, db, isProduction) {
         });
       } catch (error) {
         if (error.code === "FOUNDING50_FULL") return sendError(res, 409, error.message);
-        if (error.code === "23505") return sendError(res, 409, "An account with this email already exists. Sign in instead.");
+        if (error.code === "23505") {
+          return sendError(res, 409, error.constraint === "product_users_email_key"
+            ? "That contact email is already in use. Leave it blank or use a different email."
+            : "That username is already in use. Choose another.");
+        }
         console.error("Founding 50 registration failed:", error.message);
         return sendError(res, 500, "Your Founding 50 account could not be created. Please try again.");
       }
@@ -2428,10 +2438,10 @@ function installProductRoutes(app, db, isProduction) {
     });
 
   app.post("/api/product/auth/login", sameOrigin, async (req, res) => {
-    const email = requiredText(req.body.email, 254).toLowerCase();
+    const identifier = requiredText(req.body.identifier ?? req.body.email, 254).toLowerCase();
     const password = typeof req.body.password === "string" ? req.body.password : "";
-    if (!email || password.length > 128) return sendError(res, 401, "Email or password is incorrect.");
-    const loginFailureKey = `login:${hashToken(`${req.ip || "unknown"}:${email}`)}`;
+    if (!identifier || password.length > 128) return sendError(res, 401, "Username/email or password is incorrect.");
+    const loginFailureKey = `login:${hashToken(`${req.ip || "unknown"}:${identifier}`)}`;
     const loginFailureWindowMs = 15 * 60 * 1000;
     const loginFailures = rateLimitBuckets.get(loginFailureKey);
     if (loginFailures && Date.now() - loginFailures.windowStart >= loginFailureWindowMs) {
@@ -2446,12 +2456,12 @@ function installProductRoutes(app, db, isProduction) {
 
     try {
       const user = await (database.prepare(
-        "SELECT id, email, password_hash FROM product_users WHERE email = $1"
-      ).get(email));
+        "SELECT id, email, username, password_hash FROM product_users WHERE lower(COALESCE(username, email)) = $1"
+      ).get(identifier));
       if (!user || !(await checkPassword(password, user.password_hash))) {
         rateLimit(loginFailureKey, 10, loginFailureWindowMs,
           "Too many sign-in attempts. Please wait 15 minutes and try again.");
-        return sendError(res, 401, "Email or password is incorrect.");
+        return sendError(res, 401, "Username/email or password is incorrect.");
       }
       rateLimitBuckets.delete(loginFailureKey);
 
@@ -2464,7 +2474,7 @@ function installProductRoutes(app, db, isProduction) {
           WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.expires_at > $2
             AND s.expires_at > CURRENT_TIMESTAMP
         `).get(hashToken(inviteToken), new Date().toISOString()));
-        if (!invite || invite.invited_email.toLowerCase() !== email) {
+        if (!user.email || !invite || invite.invited_email.toLowerCase() !== user.email.toLowerCase()) {
           return sendError(res, 400, "This invitation is invalid, expired, or addressed to a different email.");
         }
         const acceptedWorkspace = await database.transaction(async () => {
@@ -2525,7 +2535,8 @@ function installProductRoutes(app, db, isProduction) {
           SELECT w.id, w.name, m.role, s.expires_at AS subscription_expires_at, s.plan,
             s.member_limit, s.active_implementation_limit, s.template_limit,
             beta.status AS founding50_status, beta.registered_at AS founding50_registered_at,
-            beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan
+            beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan,
+            beta.participant_name AS founding50_participant_name
           FROM product_memberships m
           JOIN product_workspaces w ON w.id = m.workspace_id
           JOIN product_workspace_subscriptions s ON s.workspace_id = w.id
@@ -2553,6 +2564,7 @@ function installProductRoutes(app, db, isProduction) {
           templateLimit: membership.template_limit,
           founding50: membership.founding50_status ? {
             status: membership.founding50_status,
+            participantName: membership.founding50_participant_name,
             registeredAt: membership.founding50_registered_at,
             lastActiveAt: membership.founding50_last_active_at,
             selectedPlan: membership.founding50_selected_plan,
@@ -2577,7 +2589,7 @@ function installProductRoutes(app, db, isProduction) {
       ).run(hashToken(rawToken), user.id, workspace.id, expiresAt));
       setSessionCookie(res, rawToken, isProduction);
       return res.json({
-        user: { id: user.id, email: user.email },
+        user: { id: user.id, email: user.email, username: user.username },
         workspace
       });
     } catch (error) {
@@ -2607,11 +2619,12 @@ function installProductRoutes(app, db, isProduction) {
     const token = cookieToken(req);
     if (!token) return sendError(res, 401, "Sign in to continue.");
     const session = await (database.prepare(`
-      SELECT s.user_id, s.workspace_id, s.expires_at, u.email, w.name AS workspace_name, m.role,
+      SELECT s.user_id, s.workspace_id, s.expires_at, u.email, u.username, w.name AS workspace_name, m.role,
         subscription.expires_at AS subscription_expires_at, subscription.plan,
         subscription.member_limit, subscription.active_implementation_limit, subscription.template_limit,
         beta.status AS founding50_status, beta.registered_at AS founding50_registered_at,
-        beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan
+        beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan,
+        beta.participant_name AS founding50_participant_name
       FROM product_sessions s
       JOIN product_users u ON u.id = s.user_id
       JOIN product_workspaces w ON w.id = s.workspace_id
@@ -2640,6 +2653,7 @@ function installProductRoutes(app, db, isProduction) {
       userId: session.user_id,
       workspaceId: session.workspace_id,
       email: session.email,
+      username: session.username,
       workspaceName: session.workspace_name,
       role: session.role,
       capabilities: getRoleCapabilities(session.role),
@@ -2652,6 +2666,7 @@ function installProductRoutes(app, db, isProduction) {
       }, session.founding50_status),
       founding50: isFounding50 ? {
         status: session.founding50_status,
+        participantName: session.founding50_participant_name,
         registeredAt: session.founding50_registered_at,
         lastActiveAt: session.founding50_last_active_at,
         selectedPlan: session.founding50_selected_plan,
@@ -2814,7 +2829,7 @@ function installProductRoutes(app, db, isProduction) {
     try {
       await notifyFounding50(
         "Founding 50 workspace support request",
-        `A participant needs help in Relay.\n\nName: ${req.product.email}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\n\nMessage:\n${message}\n\nSupport request ID: ${saved.id}`,
+        `A participant needs help in Relay.\n\nName: ${req.product.founding50.participantName}\nUsername: ${req.product.username}\nContact email: ${req.product.email || "not provided"}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\n\nMessage:\n${message}\n\nSupport request ID: ${saved.id}`,
         req.product.email
       );
     } catch (error) {
@@ -2885,7 +2900,7 @@ function installProductRoutes(app, db, isProduction) {
     try {
       await notifyFounding50(
         "Founding 50 implementation feedback",
-        `A Founding 50 participant completed an implementation.\n\nAccount: ${req.product.email}\nCompany: ${req.product.workspaceName}\nImplementation: ${completeImplementation.customer_name}\nWorkspace ID: ${req.product.workspaceId}\nPublication consent: ${feedbackRow.publication_consent ? "Yes" : "No"}\n\nFeedback:\n${feedbackRow.feedback}\n\nFeedback ID: ${feedbackRow.id}`,
+        `A Founding 50 participant completed an implementation.\n\nName: ${req.product.founding50.participantName}\nUsername: ${req.product.username}\nContact email: ${req.product.email || "not provided"}\nCompany: ${req.product.workspaceName}\nImplementation: ${completeImplementation.customer_name}\nWorkspace ID: ${req.product.workspaceId}\nPublication consent: ${feedbackRow.publication_consent ? "Yes" : "No"}\n\nFeedback:\n${feedbackRow.feedback}\n\nFeedback ID: ${feedbackRow.id}`,
         req.product.email
       );
     } catch (error) {
@@ -2922,7 +2937,7 @@ function installProductRoutes(app, db, isProduction) {
     try {
       await notifyFounding50(
         "Founding 50 plan selected",
-        `A participant requested to continue their existing Relay workspace.\n\nAccount: ${req.product.email}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\nSelected plan: ${plan}\n\nActivate only after payment is confirmed. Preserve this workspace and its history.`,
+        `A participant requested to continue their existing Relay workspace.\n\nName: ${req.product.founding50.participantName}\nUsername: ${req.product.username}\nContact email: ${req.product.email || "not provided"}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\nSelected plan: ${plan}\n\nActivate only after payment is confirmed. Preserve this workspace and its history.`,
         req.product.email
       );
     } catch (error) {
@@ -2954,7 +2969,7 @@ function installProductRoutes(app, db, isProduction) {
   app.get("/api/product/me", requireSession, (req, res) => {
     const justonecx = createJustOneCXIdentity(req.product.userId, req.product.workspaceId);
     res.json({
-      user: { id: req.product.userId, email: req.product.email },
+      user: { id: req.product.userId, email: req.product.email, username: req.product.username },
       workspace: {
         id: req.product.workspaceId,
         name: req.product.workspaceName,
