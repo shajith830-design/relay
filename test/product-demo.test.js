@@ -116,6 +116,8 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   assert.match(foundingPage, /name="username"[^>]*autocomplete="username" required/);
   assert.match(foundingPage, /name="email" type="email" maxlength="254" autocomplete="email">/);
   assert.match(foundingPage, /Contact email <span class="optional">Optional/);
+  assert.match(foundingPage, /pattern="\[A-Za-z0-9\]\[A-Za-z0-9\._\\x2d\]\{2,31\}"/);
+  assert.match(foundingPage, /not your email address/i);
   assert.doesNotMatch(foundingPage, /Already have a Relay account/);
   assert.match(foundingPage, /No Gmail or other email address is required/);
   assert.match(productHtml, /id="auth-email" name="email" type="text"/);

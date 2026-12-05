@@ -2121,12 +2121,15 @@ function installProductRoutes(app, db, isProduction) {
       const participantName = requiredText(req.body.name, 120);
       const companyName = requiredText(req.body.company, 160);
       const discoverySource = requiredText(req.body.discoverySource, 200);
-      if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username)
-        || contactEmailInvalid
-        || password.length < 12 || password.length > 128
-        || !participantName || !companyName || !discoverySource) {
-        return sendError(res, 400, "Enter your name, company, how you heard about Relay, a username (3-32 letters, numbers, dots, underscores or hyphens), and a password of at least 12 characters. Contact email is optional.");
+      if (!participantName) return sendError(res, 400, "Enter your name.");
+      if (!companyName) return sendError(res, 400, "Enter your business name.");
+      if (!discoverySource) return sendError(res, 400, "Tell us where you heard about this offer.");
+      if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username)) {
+        return sendError(res, 400, "Choose a username using 3–32 letters, numbers, dots, underscores or hyphens. Use the optional contact email field for your email address.");
       }
+      if (contactEmailInvalid) return sendError(res, 400, "Enter a valid contact email address or leave it blank.");
+      if (password.length < 12) return sendError(res, 400, "Create a password with at least 12 characters.");
+      if (password.length > 128) return sendError(res, 400, "Your password must be no more than 128 characters.");
 
       try {
         const passwordHash = await makePasswordHash(password);

@@ -3182,6 +3182,18 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   assert.equal(session.response.status, 200);
   assert.equal(session.data.user.username, "founding-participant");
   assert.equal(session.data.user.email, null);
+  const emailAsUsername = await request("/api/product/founding50/register", {
+    method: "POST",
+    body: {
+      name: "Another Participant",
+      company: "Another Company",
+      discoverySource: "Relay test suite",
+      username: "participant@example.com",
+      password: "another-test-password"
+    }
+  });
+  assert.equal(emailAsUsername.response.status, 400);
+  assert.match(emailAsUsername.data.error, /username.*optional contact email field/i);
   const duplicateUsername = await request("/api/product/founding50/register", {
     method: "POST",
     body: {
