@@ -132,7 +132,8 @@ async function createCrmTestTemplate(account, serverUrl = baseUrl) {
       title: "Review imported setup",
       description: "Validate the imported customer configuration.",
       owner: "Relay implementation team",
-      stage: "Setup"
+      stage: "Setup",
+      ...(account.user?.id ? { assigneeUserId: account.user.id } : {})
     }
   });
   assert.equal(step.response.status, 201, JSON.stringify(step.data));
@@ -3223,7 +3224,11 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   );
   assert.equal(betaBenefitCount.rows[0].count, 7);
 
-  const template = await createCrmTestTemplate({ cookie, workspace: { id: session.data.workspace.id } });
+  const template = await createCrmTestTemplate({
+    cookie,
+    user: session.data.user,
+    workspace: { id: session.data.workspace.id }
+  });
   const implementation = await request("/api/product/implementations", {
     method: "POST",
     cookie,
