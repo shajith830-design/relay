@@ -116,7 +116,7 @@ async function createPaidTestWorkspace({ email, password, workspaceName, serverU
   };
 }
 
-async function createCrmTestTemplate(account, serverUrl = baseUrl) {
+async function createCrmTestTemplate(account, serverUrl = baseUrl, assigneeUserId = null) {
   const process = await request("/api/product/processes", {
     serverUrl,
     method: "POST",
@@ -133,7 +133,7 @@ async function createCrmTestTemplate(account, serverUrl = baseUrl) {
       description: "Validate the imported customer configuration.",
       owner: "Relay implementation team",
       stage: "Setup",
-      ...(account.user?.id ? { assigneeUserId: account.user.id } : {})
+      ...(assigneeUserId ? { assigneeUserId } : {})
     }
   });
   assert.equal(step.response.status, 201, JSON.stringify(step.data));
@@ -2965,7 +2965,7 @@ test("public pages and the inquiry app remain available", {
   const integrationAnswer = relayHelpReply("Does Relay integrate with Jira and Slack?");
   assert.match(integrationAnswer, /Slack alerts/i);
   assert.match(integrationAnswer, /HubSpot/i);
-  assert.match(integrationAnswer, /Jira Cloud or Linear.*internal tasks/i);
+  assert.match(integrationAnswer, /Jira Cloud or Linear.*issue creation waits for admin approval/i);
   assert.match(integrationAnswer, /Provider accounts, encrypted credentials, and scheduled processing are required/i);
   assert.match(relayHelpReply("How do I map prerequisites between process steps?"), /Process map/i);
   assert.match(relayHelpReply("If I update a template, will existing plans change?"), /existing.*not changed/i);
@@ -3226,9 +3226,8 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
 
   const template = await createCrmTestTemplate({
     cookie,
-    user: session.data.user,
     workspace: { id: session.data.workspace.id }
-  });
+  }, baseUrl, session.data.user.id);
   const implementation = await request("/api/product/implementations", {
     method: "POST",
     cookie,
