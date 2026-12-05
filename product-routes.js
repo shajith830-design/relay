@@ -2799,16 +2799,7 @@ function installProductRoutes(app, db, isProduction) {
       trialEnded: row.trial_completed,
       spotlightApproved: Boolean(row.spotlight_approved_at),
       benefits,
-      pendingFeedback,
-      benefits: [
-        "60 days of free Relay access",
-        "Personalised customer onboarding audit",
-        "Custom workflow template",
-        "Business improvement report",
-        "Founding 50 recognition",
-        "Optional website and social media spotlight, with your approval",
-        "Founding member certificate"
-      ]
+      pendingFeedback
     });
   });
 

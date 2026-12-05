@@ -3173,6 +3173,12 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   assert.equal(session.data.workspace.plan.features.enterpriseIntegrations, false);
   assert.equal((await request("/api/product/integrations/hubspot/pipelines", { cookie })).response.status, 403);
   assert.equal((await request("/api/product/external-action-approvals", { cookie })).response.status, 403);
+  const initialBetaStatus = await request("/api/product/founding50/status", { cookie });
+  assert.equal(initialBetaStatus.response.status, 200);
+  assert.equal(initialBetaStatus.data.benefits.length, 7);
+  assert.ok(initialBetaStatus.data.benefits.every((benefit) =>
+    typeof benefit.benefit_key === "string" && Object.hasOwn(benefit, "delivered_at")
+  ));
   const betaRecord = await testQuery(`
     SELECT participant_name, company_name, discovery_source
     FROM product_founding50_workspaces WHERE workspace_id = $1
