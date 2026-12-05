@@ -2851,7 +2851,11 @@ function installProductRoutes(app, db, isProduction) {
         WHEN $2 THEN COALESCE(spotlight_approved_at, CURRENT_TIMESTAMP)
         ELSE NULL
       END
-      WHERE workspace_id = $1 AND registered_at + INTERVAL '60 days' <= CURRENT_TIMESTAMP
+      WHERE workspace_id = $1 AND EXISTS (
+        SELECT 1 FROM product_workspace_subscriptions subscription
+        WHERE subscription.workspace_id = product_founding50_workspaces.workspace_id
+          AND subscription.expires_at <= CURRENT_TIMESTAMP
+      )
       RETURNING spotlight_approved_at
     `).get(req.product.workspaceId, req.body.approved);
     if (!updated) return sendError(res, 400, "Spotlight approval is available after the 60-day trial.");
