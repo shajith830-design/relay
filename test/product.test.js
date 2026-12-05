@@ -1081,12 +1081,12 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(repeatedRayCommand.response.status, 200);
   assert.match(repeatedRayCommand.data.message.content, /is already/);
   const rayUpdateAudit = await testQuery(`
-    SELECT diff FROM audit_logs
+    SELECT diff_json FROM audit_logs
     WHERE workspace_id = $1 AND action = 'ray.task_status_updated'
     ORDER BY created_at DESC LIMIT 1
   `, [ownerAccount.workspace.id]);
-  assert.equal(rayUpdateAudit.rows[0].diff.explicitUserInstruction, true);
-  assert.equal(rayUpdateAudit.rows[0].diff.taskId, engineeringTask.rows[0].id);
+  assert.equal(rayUpdateAudit.rows[0].diff_json.explicitUserInstruction, true);
+  assert.equal(rayUpdateAudit.rows[0].diff_json.taskId, engineeringTask.rows[0].id);
   const requestedAssigneeEmail = Number(engineeringTask.rows[0].assignee_user_id) === Number(teammateId)
     ? ownerAccount.user.email : "teammate@relaytest.example";
   const assignRayTask = await request("/api/product/help-chat", {
@@ -2938,7 +2938,7 @@ test("public pages and the inquiry app remain available", {
   assert.match(productHtml, /id="founding50-support-form"/);
   const foundingPage = await fetch(`${baseUrl}/founding50.html`).then((response) => response.text());
   assert.match(foundingPage, /60 days of free Relay access/);
-  assert.match(foundingPage, /no payment details are collected at signup/i);
+  assert.match(foundingPage, /no payment details or existing Relay account are required/i);
   const productScript = await fetch(`${baseUrl}/product.js`).then((response) => response.text());
   assert.match(productHtml, /src="relay-help\.js" defer/);
   assert.match(productHtml, /built-in Relay product guidance, not an external AI service/);

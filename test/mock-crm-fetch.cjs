@@ -4,7 +4,7 @@ const originalFetch = globalThis.fetch.bind(globalThis);
 
 globalThis.fetch = async (input, options) => {
   if (process.env.RELAY_TEST_MOCK_CRM !== "1") return originalFetch(input, options);
-  const url = new URL(typeof input === "string" ? input : input.url);
+  const url = new URL(input instanceof URL ? input.href : typeof input === "string" ? input : input.url);
   if (url.hostname === "api.hubapi.com") {
     if (url.pathname === "/crm/v3/objects/deals/search") {
       return Response.json({
