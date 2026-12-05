@@ -2771,7 +2771,7 @@ function installProductRoutes(app, db, isProduction) {
     const row = await database.prepare(`
       SELECT beta.status, beta.registered_at, beta.last_active_at, beta.selected_plan,
         beta.spotlight_approved_at, subscription.expires_at,
-        beta.registered_at + INTERVAL '60 days' <= CURRENT_TIMESTAMP AS trial_completed
+        subscription.expires_at <= CURRENT_TIMESTAMP AS trial_completed
       FROM product_founding50_workspaces beta
       JOIN product_workspace_subscriptions subscription ON subscription.workspace_id = beta.workspace_id
       WHERE beta.workspace_id = $1
