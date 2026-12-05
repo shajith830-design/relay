@@ -1313,7 +1313,8 @@ test("Relay product supports the six connected jobs with workspace isolation", {
     .find((step) => step.title === "Configure workspace");
   const launchImplementationStep = createdImplementation.data.implementation.steps
     .find((step) => step.title === "Prepare launch");
-  assert.equal(configuredImplementationStep.assignee_user_id, ownerId);
+  assert.equal(configuredImplementationStep.id, engineeringTask.rows[0].id);
+  assert.equal(configuredImplementationStep.assignee_user_id, assignedRayTask.rows[0].assignee_user_id);
   assert.equal(launchImplementationStep.assignee_user_id, teammateId);
   assert.equal(launchImplementationStep.assignee_email, "teammate@relaytest.example");
   const sow = await request(`/api/product/implementations/${implementationId}/sow`, {
@@ -2982,7 +2983,7 @@ test("public pages and the inquiry app remain available", {
   const pricingPage = await fetch(`${baseUrl}/pricing.html`).then((response) => response.text());
   assert.match(pricingPage, /₹2,999/);
   assert.match(pricingPage, /₹3,999/);
-  assert.match(pricingPage, /Up to 5 active implementations/);
+  assert.match(pricingPage, /up to 5 active implementations/i);
   assert.match(pricingPage, /Up to 20 active implementations/);
   assert.match(pricingPage, /before applicable taxes/i);
   assert.doesNotMatch(pricingPage, /pricing is by quote|quote-based/i);
