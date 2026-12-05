@@ -1083,7 +1083,7 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   const rayUpdateAudit = await testQuery(`
     SELECT diff_json FROM audit_logs
     WHERE workspace_id = $1 AND action = 'ray.task_status_updated'
-    ORDER BY created_at DESC LIMIT 1
+    ORDER BY "timestamp" DESC LIMIT 1
   `, [ownerAccount.workspace.id]);
   assert.equal(rayUpdateAudit.rows[0].diff_json.explicitUserInstruction, true);
   assert.equal(rayUpdateAudit.rows[0].diff_json.taskId, engineeringTask.rows[0].id);
@@ -2941,7 +2941,7 @@ test("public pages and the inquiry app remain available", {
   assert.match(foundingPage, /no payment details or existing Relay account are required/i);
   const productScript = await fetch(`${baseUrl}/product.js`).then((response) => response.text());
   assert.match(productHtml, /src="relay-help\.js" defer/);
-  assert.match(productHtml, /built-in Relay product guidance, not an external AI service/);
+  assert.match(productHtml, /Ray answers from Relay’s built-in product guidance/);
   assert.match(productScript, /data-workflow-action/);
   const processDetailsSubmit = productScript.match(
     /document\.getElementById\("process-meta-form"\)\.addEventListener\("submit", async \(event\) => \{[\s\S]*?\n\}\);/
