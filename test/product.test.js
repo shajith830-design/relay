@@ -1746,7 +1746,11 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(implementationSummary.completed_steps, 0);
   assert.equal(implementationSummary.in_progress_steps, requestedTaskStatus === "in_progress" ? 1 : 0);
   assert.equal(implementationSummary.unowned_steps, 0);
-  assert.deepEqual(implementationSummary.assigned_member_ids.split(",").map(Number).sort(), [ownerId, teammateId].sort((a, b) => a - b));
+  const expectedAssignedMemberIds = [...new Set([
+    configuredImplementationStep.assignee_user_id,
+    launchImplementationStep.assignee_user_id
+  ])].sort((a, b) => a - b);
+  assert.deepEqual(implementationSummary.assigned_member_ids.split(",").map(Number).sort((a, b) => a - b), expectedAssignedMemberIds);
   assert.equal(implementationSummary.blocked_steps, 1);
   assert.match(implementationSummary.blocked_step_names, /Prepare launch/);
   const blockedCannotFinish = await request(`/api/product/implementations/${implementationId}/steps/${secondTaskId}`, {
