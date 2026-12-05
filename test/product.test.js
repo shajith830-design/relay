@@ -2366,6 +2366,9 @@ test("Relay product supports the six connected jobs with workspace isolation", {
     }
   });
   assert.equal(crossWorkspaceAssignment.response.status, 400);
+  const memberCountBeforeExistingInvite = (
+    await request("/api/product/workspace", { cookie: ownerCookie })
+  ).data.members.length;
   const existingAccountInvite = await request("/api/product/invites", {
     method: "POST",
     cookie: ownerCookie,
@@ -2385,7 +2388,10 @@ test("Relay product supports the six connected jobs with workspace isolation", {
   assert.equal(existingAccountJoin.data.workspace.role, "contributor");
   assert.equal(existingAccountJoin.data.workspace.id, ownerAccount.workspace.id);
   const existingAccountCookie = existingAccountJoin.response.headers.get("set-cookie").split(";")[0];
-  assert.equal((await request("/api/product/workspace", { cookie: existingAccountCookie })).data.members.length, 4);
+  assert.equal(
+    (await request("/api/product/workspace", { cookie: existingAccountCookie })).data.members.length,
+    memberCountBeforeExistingInvite + 1
+  );
   const consumedExistingInvite = await request("/api/product/auth/login", {
     method: "POST",
     body: {
