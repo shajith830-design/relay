@@ -2921,7 +2921,7 @@ test("public pages and the inquiry app remain available", {
   assert.doesNotMatch(productHtml, />Create workspace</);
   assert.match(productHtml, /href="contact\.html">Contact us/);
   assert.doesNotMatch(productHtml, /href="demo\.html">Book a demo/i);
-  assert.match(productHtml, /href="contact\.html">contact us/);
+  assert.match(productHtml, /href="contact\.html">contact Relay support/);
   assert.doesNotMatch(productHtml, /owner console|Paid client access/i);
   const ownerConsoleResponse = await fetch(`${baseUrl}/relay-owner-console.html`);
   assert.equal(ownerConsoleResponse.status, 200);
