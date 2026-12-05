@@ -903,6 +903,8 @@ function configureFounding50Workspace(workspace) {
   window.clearInterval(founding50CountdownTimer);
   timer.hidden = !isFounding50;
   if (!isFounding50) return;
+  document.getElementById("founding50-support-email").value = state.user.email || "";
+  document.getElementById("founding50-feedback-email").value = state.user.email || "";
   const expiresAt = Date.parse(workspace.subscriptionExpiresAt);
   const updateTimer = () => {
     const remainingSeconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
@@ -3534,9 +3536,11 @@ document.getElementById("founding50-feedback-form").addEventListener("submit", a
       body: {
         implementationId: founding50FeedbackDialog.dataset.implementationId,
         feedback: document.getElementById("founding50-feedback-text").value,
+        contactEmail: document.getElementById("founding50-feedback-email").value,
         publicationConsent: document.getElementById("founding50-publication-consent").checked
       }
     });
+    state.user.email = document.getElementById("founding50-feedback-email").value.trim();
     founding50FeedbackDialog.close();
     showToast("Required implementation feedback sent to Relay.");
     await checkFounding50Feedback();
@@ -3563,9 +3567,14 @@ document.getElementById("founding50-support-form").addEventListener("submit", as
   try {
     await api("/api/product/founding50/support", {
       method: "POST",
-      body: { message: document.getElementById("founding50-support-message").value }
+      body: {
+        message: document.getElementById("founding50-support-message").value,
+        contactEmail: document.getElementById("founding50-support-email").value
+      }
     });
+    state.user.email = document.getElementById("founding50-support-email").value.trim();
     form.reset();
+    document.getElementById("founding50-support-email").value = state.user.email;
     status.textContent = "Your message was sent to Relay.";
   } catch (error) {
     status.textContent = error.message;

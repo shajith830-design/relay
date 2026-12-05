@@ -105,6 +105,7 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   const foundingPage = readFileSync(path.join(publicDir, "founding50.html"), "utf8");
   const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
   const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
+  const foundingScript = readFileSync(path.join(publicDir, "founding50.js"), "utf8");
   assert.match(foundingPage, /#founding-register-form\s*\{\s*display:\s*grid/);
   assert.match(foundingPage, /\.founding-form \.field\s*\{[^}]*border:\s*0/s);
   assert.match(foundingPage, /@media \(max-width: 560px\)[^{]*\{[^}]*#founding-register-form\s*\{[^}]*grid-template-columns:\s*1fr/s);
@@ -119,9 +120,13 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   assert.match(foundingPage, /pattern="\[A-Za-z0-9\]\[A-Za-z0-9\._\\x2d\]\{2,31\}"/);
   assert.match(foundingPage, /not your email address/i);
   assert.doesNotMatch(foundingPage, /Already have a Relay account/);
-  assert.match(foundingPage, /No Gmail or other email address is required/);
+  assert.match(foundingPage, /email is optional to sign up, but required when you send help requests or required feedback/i);
   assert.match(productHtml, /id="auth-email" name="email" type="text"/);
-  assert.match(productHtml, /No email address is needed/);
+  assert.match(productHtml, /id="founding50-support-email"[^>]*type="email"[^>]*required/);
+  assert.match(productHtml, /id="founding50-feedback-email"[^>]*type="email"[^>]*required/);
+  assert.match(productScript, /contactEmail: document\.getElementById\("founding50-support-email"\)\.value/);
+  assert.match(productScript, /contactEmail: document\.getElementById\("founding50-feedback-email"\)\.value/);
+  assert.match(foundingScript, /`\$\{remaining\} \$\{remaining === 1 \? "seat" : "seats"\} left\.`/);
   assert.match(productScript, /identifier: form\.get\("email"\)/);
   assert.match(productHtml, /id="founding50-countdown"[^>]*role="timer"/);
   assert.match(productHtml, /id="founding50-countdown-value"/);

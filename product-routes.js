@@ -2769,6 +2769,25 @@ function installProductRoutes(app, db, isProduction) {
     }
   }
 
+  async function saveFounding50ContactEmail(req, res) {
+    const email = typeof req.body.contactEmail === "string" ? req.body.contactEmail.trim().toLowerCase() : "";
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      sendError(res, 400, "Enter a valid contact email so Relay can reply to you.");
+      return false;
+    }
+    try {
+      await database.prepare("UPDATE product_users SET email = $1 WHERE id = $2").run(email, req.product.userId);
+    } catch (error) {
+      if (error.code === "23505" && error.constraint === "product_users_email_key") {
+        sendError(res, 409, "That email address is already associated with another Relay account.");
+        return false;
+      }
+      throw error;
+    }
+    req.product.email = email;
+    return true;
+  }
+
   app.get("/api/product/founding50/status", requireSession, async (req, res) => {
     if (!req.product.founding50) return sendError(res, 404, "This workspace is not part of Founding 50.");
     const row = await database.prepare(`
@@ -2825,8 +2844,9 @@ function installProductRoutes(app, db, isProduction) {
     if (!req.product.founding50) return sendError(res, 404, "This workspace is not part of Founding 50.");
     const message = requiredText(req.body.message, 4000);
     if (!message) return sendError(res, 400, "Describe the problem before sending your message.");
+    if (!await saveFounding50ContactEmail(req, res)) return;
     const senderName = req.product.founding50.participantName.replace(/[\r\n]+/g, " ").trim();
-    const senderEmail = req.product.email || "";
+    const senderEmail = req.product.email;
     const saved = await database.prepare(`
       INSERT INTO product_founding50_support (workspace_id, user_id, message)
       VALUES ($1, $2, $3) RETURNING id
@@ -2875,6 +2895,7 @@ function installProductRoutes(app, db, isProduction) {
     const feedback = requiredText(req.body.feedback, 4000);
     const publicationConsent = req.body.publicationConsent === true;
     if (!implementationId || !feedback) return sendError(res, 400, "Feedback is required.");
+    if (!await saveFounding50ContactEmail(req, res)) return;
     const completeImplementation = await database.prepare(`
       SELECT implementation.customer_name
       FROM product_implementations implementation
@@ -2907,7 +2928,7 @@ function installProductRoutes(app, db, isProduction) {
       return res.json({ success: true, alreadySubmitted: true });
     }
     const senderName = req.product.founding50.participantName.replace(/[\r\n]+/g, " ").trim();
-    const senderEmail = req.product.email || "";
+    const senderEmail = req.product.email;
     try {
       await notifyFounding50(
         `Founding 50 feedback — ${senderName} (${req.product.username})`,

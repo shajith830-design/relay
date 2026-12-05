@@ -87,12 +87,12 @@
           <div class="field"><label for="founding-company">Business name</label><input id="founding-company" name="company" maxlength="160" autocomplete="organization" required></div>
           <div class="field founding-field-full"><label for="founding-source">Where did you hear about this offer?</label><input id="founding-source" name="discoverySource" maxlength="200" required></div>
           <div class="field"><label for="founding-username">Create a unique username</label><input id="founding-username" name="username" minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._\x2d]{2,31}" title="Use 3–32 letters, numbers, dots, underscores or hyphens. Do not enter an email address." autocomplete="username" required><small>Use 3–32 letters, numbers, dots, underscores or hyphens—not your email address.</small></div>
-          <div class="field"><label for="founding-email">Contact email <span class="optional">Optional</span></label><input id="founding-email" name="email" type="email" maxlength="254" autocomplete="email"><small>Only used for password recovery or if Relay needs to reply to your support request.</small></div>
+          <div class="field"><label for="founding-email">Contact email <span class="optional">Optional at signup</span></label><input id="founding-email" name="email" type="email" maxlength="254" autocomplete="email"><small>If left blank, you’ll be asked for an email before sending help requests or required feedback so Relay can reply.</small></div>
           <div class="field founding-field-full"><label for="founding-password">Create password (12 characters minimum)</label><div class="founding-password"><input id="founding-password" name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required><button type="button" id="founding-password-toggle" aria-pressed="false">Show</button></div></div>
           <button class="button primary" id="founding-register-button" type="submit">Create my free workspace</button>
           <p class="founding-status" id="founding-register-status" role="status" aria-live="polite"></p>
         </form>
-        <p>Your username and password are created just for this workspace. After signup, Relay opens your workspace automatically. <strong>No Gmail or other email address is required.</strong></p>
+        <p>Your username and password are created just for this workspace. After signup, Relay opens your workspace automatically. Email is optional to sign up, but required when you send help requests or required feedback so Relay can reply.</p>
       </section>
     </div>
     <section class="founding-card founding-ended" id="founding-ended" hidden>

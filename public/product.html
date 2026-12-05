@@ -1187,8 +1187,10 @@
       <div class="founding50-help-widget" id="founding50-help-widget" hidden>
         <section class="founding50-help-panel" id="founding50-help-panel" aria-labelledby="founding50-help-title" hidden>
           <h2 id="founding50-help-title">Founding 50 support</h2>
-          <p>Tell us what problem you are facing. Your message and username will be sent to Relay support; you do not need to enter an email address. If you added an optional contact email, Relay can reply to it.</p>
+          <p>Tell us what problem you are facing. Enter a contact email so Relay can reply. We’ll save it to your workspace account.</p>
           <form id="founding50-support-form">
+            <label for="founding50-support-email">Your contact email</label>
+            <input id="founding50-support-email" name="contactEmail" type="email" maxlength="254" autocomplete="email" required>
             <label for="founding50-support-message">How can we help?</label>
             <textarea id="founding50-support-message" name="message" maxlength="4000" required></textarea>
             <button class="button primary" type="submit">Send to Relay</button>
@@ -1202,7 +1204,9 @@
           <p class="eyebrow">FOUNDING 50 · REQUIRED</p>
           <h2 id="founding50-feedback-title">How did this implementation go?</h2>
           <p id="founding50-feedback-implementation"></p>
-          <label for="founding50-feedback-text">Share your feedback before continuing. This is required for every completed implementation. No email address is needed.</label>
+          <label for="founding50-feedback-email">Your contact email (required so Relay can reply)</label>
+          <input id="founding50-feedback-email" name="contactEmail" type="email" maxlength="254" autocomplete="email" required>
+          <label for="founding50-feedback-text">Share your feedback before continuing. This is required for every completed implementation.</label>
           <textarea id="founding50-feedback-text" name="feedback" maxlength="4000" required></textarea>
           <label class="checkbox-label"><input id="founding50-publication-consent" type="checkbox" name="publicationConsent"> Relay may contact me separately about approving a public testimonial. This is optional and does not grant automatic publishing permission.</label>
           <button class="button primary" type="submit">Submit required feedback</button>

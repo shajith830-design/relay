@@ -31,7 +31,7 @@ async function initializeFounding50() {
         status.textContent = "All 50 Founding 50 workspaces are currently taken.";
         submit.disabled = true;
       } else {
-        status.textContent = `${remaining} Founding 50 ${remaining === 1 ? "seat is" : "seats are"} available.`;
+        status.textContent = `${remaining} ${remaining === 1 ? "seat" : "seats"} left.`;
       }
     } catch (error) {
       showFoundingStatus("founding-seat-status", error.message);

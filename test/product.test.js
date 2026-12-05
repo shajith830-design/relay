@@ -3227,29 +3227,33 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   assert.ok(initialBetaStatus.data.benefits.every((benefit) =>
     typeof benefit.benefit_key === "string" && Object.hasOwn(benefit, "delivered_at")
   ));
-  const supportRequest = await request("/api/product/founding50/support", {
+  const supportRequestWithoutEmail = await request("/api/product/founding50/support", {
     method: "POST",
     cookie,
     body: { message: "I need help with my workspace." }
   });
+  assert.equal(supportRequestWithoutEmail.response.status, 400);
+  assert.match(supportRequestWithoutEmail.data.error, /contact email/i);
+  const supportRequest = await request("/api/product/founding50/support", {
+    method: "POST",
+    cookie,
+    body: {
+      message: "I need help with my workspace.",
+      contactEmail: "founding-participant@relaytest.example"
+    }
+  });
   assert.equal(supportRequest.response.status, 201, JSON.stringify(supportRequest.data));
   assert.equal(emailMessages.at(-1).subject, "Founding 50 support — Founding Participant (founding-participant)");
   assert.match(emailMessages.at(-1).text, /Username: founding-participant/);
-  assert.match(emailMessages.at(-1).text, /Contact email: not provided; direct email reply is unavailable/);
-  assert.equal(emailMessages.at(-1).reply_to, undefined);
-  await testQuery("UPDATE product_users SET email = $1 WHERE username = $2", [
-    "founding-participant@relaytest.example",
-    "founding-participant"
-  ]);
-  const supportRequestWithReplyAddress = await request("/api/product/founding50/support", {
-    method: "POST",
-    cookie,
-    body: { message: "Please reply to this support request." }
-  });
-  assert.equal(supportRequestWithReplyAddress.response.status, 201, JSON.stringify(supportRequestWithReplyAddress.data));
+  assert.match(emailMessages.at(-1).text, /Contact email: founding-participant@relaytest.example/);
   assert.equal(emailMessages.at(-1).reply_to, "founding-participant@relaytest.example");
   assert.match(emailMessages.at(-1).text, /Name: Founding Participant/);
   assert.match(emailMessages.at(-1).text, /Company: Founding Test Company/);
+  const savedContactEmail = await testQuery(
+    "SELECT email FROM product_users WHERE username = $1",
+    ["founding-participant"]
+  );
+  assert.equal(savedContactEmail.rows[0].email, "founding-participant@relaytest.example");
   const betaRecord = await testQuery(`
     SELECT participant_name, company_name, discovery_source
     FROM product_founding50_workspaces WHERE workspace_id = $1
@@ -3295,12 +3299,20 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
   });
   assert.equal(blockedUntilFeedback.response.status, 428);
   assert.equal(blockedUntilFeedback.data.code, "founding50_feedback_required");
+  const feedbackWithoutEmail = await request("/api/product/founding50/feedback", {
+    method: "POST",
+    cookie,
+    body: { implementationId, feedback: "Email is required for replies." }
+  });
+  assert.equal(feedbackWithoutEmail.response.status, 400);
+  assert.match(feedbackWithoutEmail.data.error, /contact email/i);
   const feedback = await request("/api/product/founding50/feedback", {
     method: "POST",
     cookie,
     body: {
       implementationId,
       feedback: "The implementation workflow was clear.",
+      contactEmail: "founding-participant@relaytest.example",
       publicationConsent: false
     }
   });
