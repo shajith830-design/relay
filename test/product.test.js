@@ -3290,7 +3290,7 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
       name: "51st Participant",
       company: "Capacity Test",
       discoverySource: "Relay test suite",
-      email: "founding50-51@relaytest.example",
+      username: "founding50-over-capacity",
       password: "founding50-test-password"
     }
   });
