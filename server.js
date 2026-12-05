@@ -444,9 +444,10 @@ app.patch("/admin/workspaces/:workspaceId/founding50/benefits/:benefitKey", asyn
     UPDATE product_founding50_benefits benefit
     SET delivered_at = CASE WHEN $3 THEN COALESCE(benefit.delivered_at, CURRENT_TIMESTAMP) ELSE NULL END
     FROM product_founding50_workspaces beta
+    JOIN product_workspace_subscriptions subscription ON subscription.workspace_id = beta.workspace_id
     WHERE benefit.workspace_id = $1 AND benefit.benefit_key = $2
       AND beta.workspace_id = benefit.workspace_id
-      AND beta.registered_at + INTERVAL '60 days' <= CURRENT_TIMESTAMP
+      AND subscription.expires_at <= CURRENT_TIMESTAMP
       AND beta.status <> 'suspended'
       AND ($2 <> 'social_spotlight' OR beta.spotlight_approved_at IS NOT NULL OR NOT $3)
     RETURNING benefit.benefit_key, benefit.delivered_at
