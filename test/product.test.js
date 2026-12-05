@@ -3233,10 +3233,23 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
     body: { message: "I need help with my workspace." }
   });
   assert.equal(supportRequest.response.status, 201, JSON.stringify(supportRequest.data));
-  assert.equal(emailMessages.at(-1).subject, "Founding 50 workspace support request");
+  assert.equal(emailMessages.at(-1).subject, "Founding 50 support — Founding Participant (founding-participant)");
   assert.match(emailMessages.at(-1).text, /Username: founding-participant/);
-  assert.match(emailMessages.at(-1).text, /Contact email: not provided/);
+  assert.match(emailMessages.at(-1).text, /Contact email: not provided; direct email reply is unavailable/);
   assert.equal(emailMessages.at(-1).reply_to, undefined);
+  await testQuery("UPDATE product_users SET email = $1 WHERE username = $2", [
+    "founding-participant@relaytest.example",
+    "founding-participant"
+  ]);
+  const supportRequestWithReplyAddress = await request("/api/product/founding50/support", {
+    method: "POST",
+    cookie,
+    body: { message: "Please reply to this support request." }
+  });
+  assert.equal(supportRequestWithReplyAddress.response.status, 201, JSON.stringify(supportRequestWithReplyAddress.data));
+  assert.equal(emailMessages.at(-1).reply_to, "founding-participant@relaytest.example");
+  assert.match(emailMessages.at(-1).text, /Name: Founding Participant/);
+  assert.match(emailMessages.at(-1).text, /Company: Founding Test Company/);
   const betaRecord = await testQuery(`
     SELECT participant_name, company_name, discovery_source
     FROM product_founding50_workspaces WHERE workspace_id = $1
@@ -3292,10 +3305,11 @@ test("Founding 50 enrollment enforces the cap and preserves feedback and convert
     }
   });
   assert.equal(feedback.response.status, 201, JSON.stringify(feedback.data));
-  assert.equal(emailMessages.at(-1).subject, "Founding 50 implementation feedback");
+  assert.equal(emailMessages.at(-1).subject, "Founding 50 feedback — Founding Participant (founding-participant)");
   assert.match(emailMessages.at(-1).text, /The implementation workflow was clear/);
   assert.match(emailMessages.at(-1).text, /Username: founding-participant/);
-  assert.equal(emailMessages.at(-1).reply_to, undefined);
+  assert.equal(emailMessages.at(-1).reply_to, "founding-participant@relaytest.example");
+  assert.match(emailMessages.at(-1).text, /Contact email: founding-participant@relaytest.example/);
   const statusAfterFeedback = await request("/api/product/founding50/status", { cookie });
   assert.deepEqual(statusAfterFeedback.data.pendingFeedback, []);
 

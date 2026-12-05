@@ -2825,15 +2825,17 @@ function installProductRoutes(app, db, isProduction) {
     if (!req.product.founding50) return sendError(res, 404, "This workspace is not part of Founding 50.");
     const message = requiredText(req.body.message, 4000);
     if (!message) return sendError(res, 400, "Describe the problem before sending your message.");
+    const senderName = req.product.founding50.participantName.replace(/[\r\n]+/g, " ").trim();
+    const senderEmail = req.product.email || "";
     const saved = await database.prepare(`
       INSERT INTO product_founding50_support (workspace_id, user_id, message)
       VALUES ($1, $2, $3) RETURNING id
     `).get(req.product.workspaceId, req.product.userId, message);
     try {
       await notifyFounding50(
-        "Founding 50 workspace support request",
-        `A participant needs help in Relay.\n\nName: ${req.product.founding50.participantName}\nUsername: ${req.product.username}\nContact email: ${req.product.email || "not provided"}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\n\nMessage:\n${message}\n\nSupport request ID: ${saved.id}`,
-        req.product.email
+        `Founding 50 support — ${senderName} (${req.product.username})`,
+        `A participant needs help in Relay.\n\nName: ${senderName}\nUsername: ${req.product.username}\nContact email: ${senderEmail || "not provided; direct email reply is unavailable"}\nCompany: ${req.product.workspaceName}\nWorkspace ID: ${req.product.workspaceId}\n\nMessage:\n${message}\n\nSupport request ID: ${saved.id}`,
+        senderEmail
       );
     } catch (error) {
       return sendError(res, 502, "Your message was saved, but Relay could not email it. Please try again later.");
@@ -2904,11 +2906,13 @@ function installProductRoutes(app, db, isProduction) {
     if (feedbackRow.notification_sent_at) {
       return res.json({ success: true, alreadySubmitted: true });
     }
+    const senderName = req.product.founding50.participantName.replace(/[\r\n]+/g, " ").trim();
+    const senderEmail = req.product.email || "";
     try {
       await notifyFounding50(
-        "Founding 50 implementation feedback",
-        `A Founding 50 participant completed an implementation.\n\nName: ${req.product.founding50.participantName}\nUsername: ${req.product.username}\nContact email: ${req.product.email || "not provided"}\nCompany: ${req.product.workspaceName}\nImplementation: ${completeImplementation.customer_name}\nWorkspace ID: ${req.product.workspaceId}\nPublication consent: ${feedbackRow.publication_consent ? "Yes" : "No"}\n\nFeedback:\n${feedbackRow.feedback}\n\nFeedback ID: ${feedbackRow.id}`,
-        req.product.email
+        `Founding 50 feedback — ${senderName} (${req.product.username})`,
+        `A Founding 50 participant completed an implementation.\n\nName: ${senderName}\nUsername: ${req.product.username}\nContact email: ${senderEmail || "not provided; direct email reply is unavailable"}\nCompany: ${req.product.workspaceName}\nImplementation: ${completeImplementation.customer_name}\nWorkspace ID: ${req.product.workspaceId}\nPublication consent: ${feedbackRow.publication_consent ? "Yes" : "No"}\n\nFeedback:\n${feedbackRow.feedback}\n\nFeedback ID: ${feedbackRow.id}`,
+        senderEmail
       );
     } catch (error) {
       return sendError(res, 502, "Your feedback was saved, but Relay could not email it. Please contact support so it can be delivered.");
