@@ -31,6 +31,7 @@ import founding50UsernamesMigration from "./migrations/028_founding50_usernames.
 import standardFreeTrialMigration from "./migrations/030_standard_free_trial.sql";
 import pilotLabMigration from "./migrations/029_pilot_lab.sql";
 import pilotOnboardingFlagMigration from "./migrations/031_pilot_onboarding_flag.sql";
+import pilotOnboardingLiveMigration from "./migrations/032_pilot_onboarding_live.sql";
 
 const backendPaths = [
   "/api",
@@ -104,7 +105,8 @@ async function getBackendHandler(env) {
     "028_founding50_usernames.sql": founding50UsernamesMigration,
     "030_standard_free_trial.sql": standardFreeTrialMigration,
     "029_pilot_lab.sql": pilotLabMigration,
-    "031_pilot_onboarding_flag.sql": pilotOnboardingFlagMigration
+    "031_pilot_onboarding_flag.sql": pilotOnboardingFlagMigration,
+    "032_pilot_onboarding_live.sql": pilotOnboardingLiveMigration
   };
 
   handlerPromise ??= (async () => {

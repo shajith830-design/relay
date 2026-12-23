@@ -12,11 +12,12 @@ test("sales-to-onboarding pilot covers handoff, activation planning, guides, and
   const routes = readFileSync(path.join(root, "product-routes.js"), "utf8");
 
   assert.match(page, /Sales-to-Onboarding/);
-  assert.match(script, /Onboarding problems to solve/);
-  assert.match(script, /Outcomes to document and achieve/);
+  assert.match(script, /Onboarding problems/);
+  assert.match(script, /Outcomes/);
   assert.match(script, /Generate activation plan/);
-  assert.match(script, /Micro-guide builder/);
-  assert.match(script, /Exact stuck point/);
+  assert.match(script, /Attach micro-guide/);
+  assert.match(script, /pilot-onboarding\/customer/);
+  assert.doesNotMatch(script, /northstar|atlas|demo=1/);
   assert.match(page, /Customer Magic Link/);
   assert.match(routes, /pilot_onboarding_enabled/);
 });

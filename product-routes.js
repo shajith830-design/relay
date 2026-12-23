@@ -3235,9 +3235,176 @@ function installProductRoutes(app, db, isProduction) {
       SET pilot_onboarding_enabled = $2
       WHERE workspace_id = $1
     `).run(req.product.workspaceId, req.body.enabled);
-    await logWorkspaceAction(database, req.product.workspaceId, req.product.userId,
-      req.body.enabled ? "pilot.onboarding_enabled" : "pilot.onboarding_disabled", {});
+    await writeAuditLog({
+      workspaceId: req.product.workspaceId,
+      actorId: req.product.userId,
+      actorEmail: req.product.email,
+      ipAddress: req.ip,
+      action: req.body.enabled ? "pilot.onboarding_enabled" : "pilot.onboarding_disabled",
+      diff: {}
+    });
     return res.json({ enabled: req.body.enabled });
+  });
+
+  app.get("/api/product/pilot-onboarding/accounts", requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const accounts = await database.prepare(`
+      SELECT id, name, primary_pain, onboarding_problems, outcomes, workarounds,
+             use_cases, tech_savviness, magic_token, created_at
+      FROM pilot_onboarding_accounts
+      WHERE workspace_id = $1
+      ORDER BY created_at DESC
+    `).all(req.product.workspaceId);
+    return res.json({ accounts });
+  });
+
+  app.post("/api/product/pilot-onboarding/accounts", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const name = requiredText(req.body.name, 160);
+    if (!name) return sendError(res, 400, "Enter a customer name.");
+    const tech = ["Low", "Medium", "High"].includes(req.body.techSavviness) ? req.body.techSavviness : "Medium";
+    const magicToken = randomBytes(24).toString("base64url");
+    const account = await database.prepare(`
+      INSERT INTO pilot_onboarding_accounts
+        (workspace_id, name, primary_pain, onboarding_problems, outcomes, workarounds, use_cases, tech_savviness, magic_token)
+      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
+      RETURNING id, name, primary_pain, onboarding_problems, outcomes, workarounds,
+                use_cases, tech_savviness, magic_token
+    `).get(req.product.workspaceId, name, requiredText(req.body.primaryPain, 2000),
+      requiredText(req.body.onboardingProblems, 4000), requiredText(req.body.outcomes, 4000),
+      requiredText(req.body.workarounds, 4000), JSON.stringify(Array.isArray(req.body.useCases) ? req.body.useCases : []),
+      tech, magicToken);
+    return res.status(201).json({ account });
+  });
+
+  app.patch("/api/product/pilot-onboarding/accounts/:accountId", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const tech = ["Low", "Medium", "High"].includes(req.body.techSavviness) ? req.body.techSavviness : "Medium";
+    const account = await database.prepare(`
+      UPDATE pilot_onboarding_accounts
+      SET name=$3, primary_pain=$4, onboarding_problems=$5, outcomes=$6, workarounds=$7,
+          use_cases=$8::jsonb, tech_savviness=$9, updated_at=CURRENT_TIMESTAMP
+      WHERE id=$1 AND workspace_id=$2
+      RETURNING id, name, primary_pain, onboarding_problems, outcomes, workarounds,
+                use_cases, tech_savviness, magic_token
+    `).get(req.params.accountId, req.product.workspaceId, requiredText(req.body.name, 160),
+      requiredText(req.body.primaryPain, 2000), requiredText(req.body.onboardingProblems, 4000),
+      requiredText(req.body.outcomes, 4000), requiredText(req.body.workarounds, 4000),
+      JSON.stringify(Array.isArray(req.body.useCases) ? req.body.useCases : []), tech);
+    if (!account) return sendError(res, 404, "Pilot account not found.");
+    return res.json({ account });
+  });
+
+  app.post("/api/product/pilot-onboarding/accounts/:accountId/tasks", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    if (!["phase1", "phase2"].includes(req.body.phase)) return sendError(res, 400, "Invalid phase.");
+    const task = await database.prepare(`
+      INSERT INTO pilot_onboarding_tasks
+        (account_id, phase, title, owner, target_date, status, expected_outcome, guide, screenshot_placeholder, video_url)
+      SELECT id, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10
+      FROM pilot_onboarding_accounts WHERE id=$1 AND workspace_id=$11
+      RETURNING *
+    `).get(req.params.accountId, req.body.phase, requiredText(req.body.title, 240),
+      ["Customer", "CS Rep"].includes(req.body.owner) ? req.body.owner : "CS Rep",
+      requiredText(req.body.targetDate, 80), ["To Do", "In Progress", "Done"].includes(req.body.status) ? req.body.status : "To Do",
+      requiredText(req.body.expectedOutcome, 2000), JSON.stringify(Array.isArray(req.body.guide) ? req.body.guide : []),
+      requiredText(req.body.screenshotPlaceholder, 240), requiredText(req.body.videoUrl, 500), req.product.workspaceId);
+    if (!task) return sendError(res, 404, "Pilot account not found.");
+    return res.status(201).json({ task });
+  });
+
+  app.get("/api/product/pilot-onboarding/accounts/:accountId", requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const account = await database.prepare(`
+      SELECT * FROM pilot_onboarding_accounts WHERE id=$1 AND workspace_id=$2
+    `).get(req.params.accountId, req.product.workspaceId);
+    if (!account) return sendError(res, 404, "Pilot account not found.");
+    const tasks = await database.prepare(`
+      SELECT * FROM pilot_onboarding_tasks WHERE account_id=$1 ORDER BY id
+    `).all(account.id);
+    const tickets = await database.prepare(`
+      SELECT * FROM pilot_onboarding_tickets WHERE account_id=$1 ORDER BY created_at DESC
+    `).all(account.id);
+    return res.json({ account, tasks, tickets });
+  });
+
+  app.patch("/api/product/pilot-onboarding/tasks/:taskId", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const status = ["To Do", "In Progress", "Done"].includes(req.body.status) ? req.body.status : null;
+    if (!status) return sendError(res, 400, "Invalid task status.");
+    const task = await database.prepare(`
+      UPDATE pilot_onboarding_tasks t SET status=$3
+      FROM pilot_onboarding_accounts a
+      WHERE t.id=$1 AND t.account_id=a.id AND a.workspace_id=$2
+      RETURNING t.*
+    `).get(req.params.taskId, req.product.workspaceId, status);
+    if (!task) return sendError(res, 404, "Pilot task not found.");
+    return res.json({ task });
+  });
+
+  app.patch("/api/product/pilot-onboarding/tasks/:taskId/guide", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const guide = Array.isArray(req.body.guide) ? req.body.guide.slice(0, 5) : [];
+    if (guide.length < 3) return sendError(res, 400, "Enter 3–5 guide steps.");
+    const task = await database.prepare(`
+      UPDATE pilot_onboarding_tasks t
+      SET guide=$3::jsonb, screenshot_placeholder=$4, video_url=$5
+      FROM pilot_onboarding_accounts a
+      WHERE t.id=$1 AND t.account_id=a.id AND a.workspace_id=$2
+      RETURNING t.*
+    `).get(req.params.taskId, req.product.workspaceId, JSON.stringify(guide),
+      requiredText(req.body.screenshotPlaceholder, 240), requiredText(req.body.videoUrl, 500));
+    if (!task) return sendError(res, 404, "Pilot task not found.");
+    return res.json({ task });
+  });
+
+  app.post("/api/product/pilot-onboarding/accounts/:accountId/tickets", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const ticket = await database.prepare(`
+      INSERT INTO pilot_onboarding_tickets (account_id, task_id, guide_step, message)
+      SELECT a.id,$2,$3,$4 FROM pilot_onboarding_accounts a
+      WHERE a.id=$1 AND a.workspace_id=$5
+      RETURNING *
+    `).get(req.params.accountId, req.body.taskId || null,
+      Number.isInteger(req.body.guideStep) ? req.body.guideStep : null,
+      requiredText(req.body.message, 4000), req.product.workspaceId);
+    if (!ticket) return sendError(res, 404, "Pilot account not found.");
+    return res.status(201).json({ ticket });
+  });
+
+  app.get("/api/product/pilot-onboarding/customer/:token", async (req, res) => {
+    const account = await database.prepare(`
+      SELECT * FROM pilot_onboarding_accounts WHERE magic_token=$1
+    `).get(req.params.token);
+    if (!account) return sendError(res, 404, "Pilot link not found.");
+    const tasks = await database.prepare(`
+      SELECT * FROM pilot_onboarding_tasks WHERE account_id=$1 ORDER BY id
+    `).all(account.id);
+    return res.json({ account, tasks });
+  });
+
+  app.post("/api/product/pilot-onboarding/customer/:token/tickets", sameOrigin, async (req, res) => {
+    const account = await database.prepare(`
+      SELECT id FROM pilot_onboarding_accounts WHERE magic_token=$1
+    `).get(req.params.token);
+    if (!account) return sendError(res, 404, "Pilot link not found.");
+    const ticket = await database.prepare(`
+      INSERT INTO pilot_onboarding_tickets (account_id, task_id, guide_step, message)
+      VALUES ($1,$2,$3,$4) RETURNING *
+    `).get(account.id, req.body.taskId || null,
+      Number.isInteger(req.body.guideStep) ? req.body.guideStep : null, requiredText(req.body.message, 4000));
+    return res.status(201).json({ ticket });
+  });
+
+  app.post("/api/product/pilot-onboarding/feedback", sameOrigin, requireSession, async (req, res) => {
+    if (!req.product.pilotOnboardingEnabled) return sendError(res, 403, "Sales-to-Onboarding pilot is not enabled.");
+    const message = requiredText(req.body.message, 4000);
+    if (!message) return sendError(res, 400, "Enter feedback.");
+    await database.prepare(`
+      INSERT INTO pilot_onboarding_feedback (workspace_id, account_id, message)
+      VALUES ($1,$2,$3)
+    `).run(req.product.workspaceId, req.body.accountId || null, message);
+    return res.status(201).json({ success: true });
   });
 
   app.get("/api/product/help-chat", requireSession, async (req, res) => {
