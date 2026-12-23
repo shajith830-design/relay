@@ -437,6 +437,12 @@ h1::after {
 .plan-card > .button { margin-top: auto; text-align: center; }
 .pricing-tax-note { margin: 20px 0 0; color: #64748b; font-size: 13px; line-height: 1.6; }
 .plan-fit-panel { display: grid; gap: 24px; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); margin-top: 44px; border: 1px solid #b9d9e2; border-radius: 22px; padding: clamp(20px, 3.5vw, 34px); background: radial-gradient(ellipse at 100% 0%, rgb(34 211 238 / 12%), transparent 45%), linear-gradient(135deg, #f2fafc, #fff 62%); box-shadow: 0 24px 65px -52px rgb(15 70 87 / 50%); }
+.pricing-feature-inventory { margin-top: 44px; }
+.plan-feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.plan-feature-grid article { border: 1px solid #dde5ec; border-radius: 14px; padding: 20px; background: #fff; }
+.plan-feature-grid h3 { margin: 0 0 10px; }
+.plan-feature-grid ul { margin: 0; padding-left: 18px; color: #526878; }
+.plan-feature-grid li { margin: 0 0 8px; line-height: 1.5; }
 .plan-fit-intro { align-self: start; }
 .plan-fit-intro .eyebrow { color: #087e9e; font-size: 10px; }
 .plan-fit-intro h2 { margin: 8px 0 10px; color: #102a43; font-size: clamp(24px, 3vw, 34px); letter-spacing: -.05em; }
@@ -996,8 +1002,10 @@ h1::after {
   .relay-mechanism-copy { max-width: 720px; }
   .relay-physics-demo { width: min(100%, 760px); margin-inline: auto; }
   .plan-fit-panel { grid-template-columns: 1fr; }
+  .plan-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 520px) {
+  .plan-feature-grid { grid-template-columns: 1fr; }
   .home-page .waiting-hero { padding-block: 55px; }
   .waiting-hero-content h1 { font-size: clamp(42px, 12vw, 58px); }
   .waiting-stepper { align-items: flex-start; flex-direction: column; }
