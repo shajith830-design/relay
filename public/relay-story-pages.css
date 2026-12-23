@@ -20,6 +20,7 @@
 .page-contact .contact-signal-picker { background: linear-gradient(145deg, #f8f5ff 0%, #fff 57%, #f0fbf7 100%); }
 .page-contact .contact-signal-picker button { min-height: 72px; background: rgb(255 255 255 / 83%); }
 .page-contact .relay-feature-overview { border: 1px solid #dde5ec; border-radius: 18px; padding: clamp(22px, 4vw, 42px); background: #fff; }
+.page-contact .relay-contact-prep { border: 1px solid #dde5ec; border-radius: 18px; padding: clamp(22px, 4vw, 42px); background: #fff; }
 .page-contact .relay-feature-overview-heading { max-width: 760px; margin-bottom: 28px; }
 .page-contact .relay-feature-overview-heading h2 { margin: 8px 0 10px; }
 .page-contact .relay-feature-overview-heading > p:last-child { color: #526878; }
