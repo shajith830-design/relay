@@ -146,24 +146,35 @@
     document.getElementById("generate-plan").addEventListener("click",generatePlan);
   }
 
-  async function saveHandoff(){
+  async function saveHandoff(rerender=true){
     setStatus("Saving...");
     const gapReviews={...(account.gap_reviews||{})};
     document.querySelectorAll("[data-gap-use]").forEach(select=>{if(select.value)gapReviews[select.dataset.gapUse]=select.value;});
+    const values={
+      name:document.getElementById("handoff-name").value,
+      techSavviness:document.getElementById("handoff-tech").value,
+      primaryPain:document.getElementById("handoff-pain").value,
+      onboardingProblems:document.getElementById("handoff-problems").value,
+      outcomes:document.getElementById("handoff-outcomes").value,
+      workarounds:document.getElementById("handoff-workarounds").value,
+      useCases:Array.from(document.querySelectorAll('input[name="handoff-use"]:checked')).map(i=>i.value)
+    };
     try {
       await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}`,{method:"PATCH",body:{
-        name:document.getElementById("handoff-name").value,techSavviness:document.getElementById("handoff-tech").value,
-        primaryPain:document.getElementById("handoff-pain").value,onboardingProblems:document.getElementById("handoff-problems").value,
-        outcomes:document.getElementById("handoff-outcomes").value,workarounds:document.getElementById("handoff-workarounds").value,
-        useCases:Array.from(document.querySelectorAll('input[name="handoff-use"]:checked')).map(i=>i.value),
-        gapReviews
+        name:values.name,techSavviness:values.techSavviness,primaryPain:values.primaryPain,
+        onboardingProblems:values.onboardingProblems,outcomes:values.outcomes,
+        workarounds:values.workarounds,useCases:values.useCases,gapReviews
       }});
-      await loadOwner(); setStatus("Saved.");
+      account={...account,name:values.name,tech_savviness:values.techSavviness,primary_pain:values.primaryPain,
+        onboarding_problems:values.onboardingProblems,outcomes:values.outcomes,workarounds:values.workarounds,
+        use_cases:values.useCases,gap_reviews:gapReviews};
+      if(rerender){await loadOwner();}
+      setStatus("Saved.");
     } catch(error){setStatus(error.message);}
   }
 
   async function generatePlan(){
-    await saveHandoff();
+    await saveHandoff(false);
     const problems=split(document.getElementById("handoff-problems")?.value || "").slice(0,3);
     const outcomes=split(document.getElementById("handoff-outcomes")?.value || "").slice(0,5);
     await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"DELETE"});
@@ -193,7 +204,8 @@
       expectedOutcome:"Later requirements are scoped after the First Win.",
       guide:["Review remaining use cases.","Prioritize Phase 2.","Assign owners.","Schedule delivery.","Record the result."]
     }});
-    await loadOwner();role="cs";render();
+    role="cs";
+    await loadOwner();
   }
 
   function render(){
