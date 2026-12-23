@@ -26,6 +26,12 @@
 .pilot-fields label { display:grid; gap:6px; font-size:13px; font-weight:700; }
 .pilot-fields input,.pilot-fields textarea,.pilot-fields select { border:1px solid #cbd5e1; border-radius:8px; padding:10px; font:inherit; }
 .pilot-fields .full { grid-column:1/-1; }
+.context-passport { grid-column:1/-1; display:grid; grid-template-columns:minmax(220px,.8fr) minmax(300px,1.2fr); gap:18px; border:1px solid #bcd5ee; border-radius:12px; padding:16px; background:#f7fbff; }
+.context-passport > div p { margin:6px 0 0; color:#526878; }
+.context-passport dl { display:grid; grid-template-columns:110px 1fr; gap:6px 12px; margin:0; }
+.context-passport dt { color:#64748b; font-weight:700; }
+.context-passport dd { margin:0; }
+.customer-context { margin-bottom:16px; }
 .gap { display:inline-flex; border-radius:999px; padding:4px 8px; font-size:11px; font-weight:800; }
 .gap.native { background:#dcfce7; color:#166534; } .gap.workaround { background:#fef3c7; color:#92400e; } .gap.unsupported { background:#fee2e2; color:#991b1b; }
 .account-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border-bottom:1px solid #eef2f7; padding:12px 0; }
@@ -69,6 +75,8 @@ dialog { width:min(520px,92vw); border:1px solid #dbe4ef; border-radius:14px; pa
   .pilot-grid{grid-template-columns:1fr}
   .pilot-fields{grid-template-columns:1fr}
   .pilot-fields .full{grid-column:auto}
+  .context-passport{grid-template-columns:1fr}
+  .context-passport dl{grid-template-columns:90px 1fr}
   .gap-review{grid-template-columns:1fr}
   .pilot-content{padding:20px 16px}
   .pilot-view-head{flex-direction:column}

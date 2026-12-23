@@ -143,6 +143,10 @@
   function renderSales(){
     const gapReviews=account.gap_reviews||{};
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">LIVE · SALES HANDOFF</p><h2>${escape(account.name)} deal-close intake</h2></div></div>
+      <aside class="context-passport" aria-label="Shared customer context">
+        <div><strong>Say it once — shared context</strong><p>Sales, CS, support, and the customer portal read this record. Update it here instead of asking the customer to repeat it across departments.</p></div>
+        <dl><dt>Main pain</dt><dd>${escape(account.primary_pain||"Not recorded")}</dd><dt>Problems</dt><dd>${escape(account.onboarding_problems||"Not recorded")}</dd><dt>Outcomes</dt><dd>${escape(account.outcomes||"Not recorded")}</dd></dl>
+      </aside>
       <div class="pilot-grid"><section class="pilot-panel full"><div class="pilot-fields">
         <label>Customer name<input id="handoff-name" value="${escape(account.name)}"></label>
         <label>Tech-savviness<select id="handoff-tech">${["Low","Medium","High"].map(v=>`<option ${account.tech_savviness===v?"selected":""}>${v}</option>`).join("")}</select></label>
@@ -240,6 +244,7 @@
     const phase1=tasks.filter(t=>t.phase==="phase1"),phase2=tasks.filter(t=>t.phase==="phase2");
     const progress=phase1.length?Math.round(phase1.filter(t=>t.status==="Done").length/phase1.length*100):0;
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">LIVE CS DASHBOARD</p><h2>${escape(account.name)} activation plan</h2></div><span class="pilot-badge">${escape(account.tech_savviness)} tech-savviness</span></div>
+      <aside class="context-passport" aria-label="Shared customer context"><div><strong>Shared customer context</strong><p>Use this record before asking for information again.</p></div><dl><dt>Main pain</dt><dd>${escape(account.primary_pain||"Not recorded")}</dd><dt>Problems</dt><dd>${escape(account.onboarding_problems||"Not recorded")}</dd><dt>Outcomes</dt><dd>${escape(account.outcomes||"Not recorded")}</dd></dl></aside>
       <section class="pilot-panel full"><h3>Gap Detector</h3>${flags().map(gap).join(" ")||"<span class='gap native'>No flags</span>"}</section>
       <section class="pilot-panel full guide-builder"><h3>Attach micro-guide</h3><div class="pilot-fields"><label>Task<select id="guide-task">${tasks.map(t=>`<option value="${t.id}">${escape(t.title)}</option>`).join("")}</select></label><label>Screenshot<input id="guide-screenshot" type="file" accept="image/png,image/jpeg,image/webp"></label><label>Video URL<input id="guide-video" type="url"></label><label class="full">3–5 steps<textarea id="guide-steps" rows="4"></textarea></label><button id="save-guide" class="button secondary" type="button">Attach guide</button></div></section>
       <section class="pilot-panel full"><div class="phase-head"><h3>Phase 1: First Win (Live Now)</h3><strong>${progress}% complete</strong></div>${phase1.map(t=>taskCard(t,true)).join("")||"<p>No Phase 1 tasks. Generate an activation plan.</p>"}</section>
@@ -271,6 +276,7 @@
   function renderCustomer(){
     const phase1=tasks.filter(t=>t.phase==="phase1"),phase2=tasks.filter(t=>t.phase==="phase2");
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">CUSTOMER MAGIC-LINK VIEW</p><h2>${escape(account.name)} activation plan</h2></div><span class="pilot-badge">${escape(account.tech_savviness)} tech-savviness</span></div>
+      <aside class="context-passport customer-context"><div><strong>Your context is shared</strong><p>Relay uses the details already recorded for this account. Add or confirm only what is new.</p></div><dl><dt>Main pain</dt><dd>${escape(account.primary_pain||"Not recorded")}</dd><dt>Problems</dt><dd>${escape(account.onboarding_problems||"Not recorded")}</dd><dt>Outcomes</dt><dd>${escape(account.outcomes||"Not recorded")}</dd></dl></aside>
       <button id="copy-link" class="button secondary" type="button">Copy customer link</button><span id="copy-status" class="muted"></span>
       <section class="pilot-panel full"><h3>Phase 1: First Win</h3>${phase1.map(t=>taskCard(t,false,true)).join("")||"<p>No tasks yet.</p>"}</section>
       <section class="pilot-panel full"><h3>Phase 2: Later</h3>${phase2.map(t=>taskCard(t,false,true)).join("")||"<p>No later tasks.</p>"}</section>`;
@@ -296,6 +302,7 @@
       return `<article class="support-ticket"><strong>${escape(ticket.status||"Open")}</strong><p>${escape(ticket.message)}</p><small>${task?escape(task.title):"General support"}${ticket.guide_step?` · guide step ${escape(ticket.guide_step)}`:""}</small></article>`;
     }).join("")||"<p>No support tickets yet.</p>";
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">SUPPORT AGENT VIEW</p><h2>${escape(account.name)} context</h2></div></div><div class="pilot-grid">
+      <aside class="context-passport"><div><strong>Shared customer context</strong><p>Do not ask the customer to restate this information unless it has changed.</p></div><dl><dt>Main pain</dt><dd>${escape(account.primary_pain||"Not recorded")}</dd><dt>Problems</dt><dd>${escape(account.onboarding_problems||"Not recorded")}</dd><dt>Outcomes</dt><dd>${escape(account.outcomes||"Not recorded")}</dd></dl></aside>
       <section class="pilot-panel"><h3>Sales handoff</h3><p>${escape(account.primary_pain)}</p><p><strong>Problems:</strong> ${escape(account.onboarding_problems)}</p><p><strong>Outcomes:</strong> ${escape(account.outcomes)}</p></section>
       <section class="pilot-panel"><h3>Activation</h3><p>Tech-savviness: ${escape(account.tech_savviness)}</p><p>Gap flags: ${flags().length}</p><p>Tickets: ${tickets.length}</p></section>
       <section class="pilot-panel full"><h3>Support inbox</h3>${ticketList}</section></div>`;
@@ -303,7 +310,9 @@
 
   function openSupport(taskId,step){
     stuck={taskId,step};
-    document.getElementById("support-context").innerHTML=`<div class="context-card"><strong>${escape(account.name)}</strong><br>Tech-savviness: ${escape(account.tech_savviness)}<br>Task ID: ${escape(taskId)} · Step ${escape(step)}</div>`;
+    document.getElementById("support-context").innerHTML=`<div class="context-card"><strong>${escape(account.name)}</strong><br>Tech-savviness: ${escape(account.tech_savviness)}<br>Task ID: ${escape(taskId)} · Step ${escape(step)}<br><strong>Main pain:</strong> ${escape(account.primary_pain||"Not recorded")}<br><strong>Problems/outcomes:</strong> ${escape(account.onboarding_problems||"Not recorded")} → ${escape(account.outcomes||"Not recorded")}</div><p class="muted">Add only what is new or changed. The handoff context is already attached.</p>`;
+    const message=document.getElementById("support-message");
+    if(message) message.placeholder="Add only what is new or changed";
     document.getElementById("support-drawer").classList.add("open");
   }
   function updateMetrics(){
