@@ -1,20 +1,22 @@
 .pilot-page { margin: 0; background: #f6f8fb; color: #172033; }
+* { box-sizing: border-box; }
 .pilot-topbar { height: 68px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; background:#fff; border-bottom:1px solid #dde5ef; }
 .pilot-header-actions { display:flex; gap:10px; align-items:center; }
 .pilot-topbar .wordmark-name { font-size:14px; }
 .pilot-badge { border-radius:999px; padding:5px 9px; background:#eef2ff; color:#4f46e5; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; }
-.pilot-shell { display:grid; grid-template-columns:260px minmax(0,1fr); min-height:calc(100vh - 68px); }
-.pilot-sidebar { padding:24px 20px; background:#fff; border-right:1px solid #dde5ef; }
-.pilot-sidebar h1 { font-size:22px; margin:4px 0 24px; }
+.pilot-shell { display:grid; grid-template-columns:300px minmax(0,1fr); min-height:calc(100vh - 68px); }
+.pilot-sidebar { width:300px; min-width:0; overflow:hidden; padding:24px 20px; background:#fff; border-right:1px solid #dde5ef; }
+.pilot-sidebar h1 { font-size:22px; line-height:1.15; margin:4px 0 24px; }
 .pilot-sidebar label { display:block; margin:18px 0 6px; font-size:12px; font-weight:700; }
-.pilot-sidebar select { width:100%; padding:9px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; }
+.pilot-sidebar select { display:block; width:100%; max-width:100%; min-width:0; padding:9px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; text-overflow:ellipsis; }
+.pilot-sidebar .button { max-width:100%; white-space:normal; }
 .pilot-nav { display:grid; gap:5px; margin-top:24px; }
-.pilot-nav button { border:0; border-radius:8px; padding:10px; background:transparent; text-align:left; cursor:pointer; color:#334155; }
+.pilot-nav button { width:100%; border:0; border-radius:8px; padding:10px; background:transparent; text-align:left; cursor:pointer; color:#334175; }
 .pilot-nav button.active { background:#eef2ff; color:#3730a3; font-weight:700; }
 .pilot-metrics { border-top:1px solid #e2e8f0; margin-top:24px; padding-top:18px; }
 .pilot-metrics dl { display:grid; grid-template-columns:1fr auto; gap:8px; font-size:12px; }
 .pilot-metrics dt { color:#64748b; } .pilot-metrics dd { margin:0; font-weight:800; }
-.pilot-content { padding:28px; min-width:0; }
+.pilot-content { padding:28px; min-width:0; overflow:hidden; }
 .pilot-view-head { display:flex; justify-content:space-between; gap:20px; align-items:flex-start; margin-bottom:22px; }
 .pilot-view-head h2 { margin:4px 0 6px; } .pilot-view-head p { margin:0; color:#64748b; }
 .pilot-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
@@ -48,4 +50,19 @@
 .support-drawer-head button { border:0; background:transparent; font-size:24px; cursor:pointer; }
 .context-card { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin-bottom:16px; }
 dialog { width:min(520px,92vw); border:1px solid #dbe4ef; border-radius:14px; padding:22px; } dialog textarea { width:100%; } .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
-@media(max-width:900px){.pilot-shell{grid-template-columns:1fr}.pilot-sidebar{border-right:0;border-bottom:1px solid #dde5ef}.pilot-grid{grid-template-columns:1fr}.pilot-fields{grid-template-columns:1fr}.pilot-fields .full{grid-column:auto}}
+.pilot-page.customer-share-view .pilot-topbar,
+.pilot-page.customer-share-view .pilot-sidebar { display:none; }
+.pilot-page.customer-share-view .pilot-shell { display:block; min-height:100vh; }
+.pilot-page.customer-share-view .pilot-content { max-width:980px; margin:0 auto; padding:32px 20px; }
+.pilot-page.customer-share-view .customer-share { display:none; }
+.pilot-page.customer-share-view .task-card { border-left-width:4px; }
+@media(max-width:900px){
+  .pilot-topbar { height:auto; min-height:68px; gap:12px; }
+  .pilot-shell{grid-template-columns:1fr}
+  .pilot-sidebar{width:auto;border-right:0;border-bottom:1px solid #dde5ef}
+  .pilot-grid{grid-template-columns:1fr}
+  .pilot-fields{grid-template-columns:1fr}
+  .pilot-fields .full{grid-column:auto}
+  .pilot-content{padding:20px 16px}
+  .pilot-view-head{flex-direction:column}
+}

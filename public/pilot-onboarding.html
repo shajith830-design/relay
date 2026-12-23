@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sales-to-Onboarding Pilot | Relay</title>
   <link rel="stylesheet" href="product.css">
-  <link rel="stylesheet" href="pilot-onboarding.css?v=live2">
+  <link rel="stylesheet" href="pilot-onboarding.css?v=live3">
 </head>
 <body class="pilot-page">
   <header class="pilot-topbar">
@@ -19,13 +19,6 @@
       <label for="account-select">Customer account</label>
       <select id="account-select"></select>
       <button id="new-account-button" class="button secondary" type="button">New account</button>
-      <label for="role-select">View</label>
-      <select id="role-select">
-        <option value="sales">Sales Handoff</option>
-        <option value="cs">CS Dashboard</option>
-        <option value="customer">Customer Magic Link</option>
-        <option value="support">Support Agent View</option>
-      </select>
       <nav class="pilot-nav" aria-label="Pilot views">
         <button type="button" data-role="sales">Sales Handoff</button>
         <button type="button" data-role="cs">CS Dashboard</button>
@@ -47,6 +40,6 @@
     <button id="support-submit" class="button primary" type="button">Open ticket</button>
   </aside>
   <dialog id="feedback-dialog"><form method="dialog"><h2>Pilot feedback</h2><label for="feedback-text">What worked or caused friction?</label><textarea id="feedback-text" rows="5"></textarea><div class="dialog-actions"><button value="cancel" class="button secondary">Cancel</button><button id="feedback-save" value="save" class="button primary">Save feedback</button></div></form></dialog>
-  <script src="pilot-onboarding.js?v=live2" defer></script>
+  <script src="pilot-onboarding.js?v=live3" defer></script>
 </body>
 </html>

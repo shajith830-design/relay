@@ -9,7 +9,6 @@
   const state = { role:"sales", accountId:null, accounts:[], supportTask:null, supportStep:null };
   const content = document.getElementById("pilot-content");
   const accountSelect = document.getElementById("account-select");
-  const roleSelect = document.getElementById("role-select");
   const escape = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[ch]));
   const split = value => String(value || "").split(/[\n;]+/).map(v=>v.trim()).filter(Boolean);
 
@@ -118,8 +117,9 @@
   function taskCard(task) {
     const a=account();
     const guide=(task.guide||[]);
+    const videoUrl=/^https?:\/\//i.test(task.videoUrl||"")?task.videoUrl:"";
     return `<article class="task-card ${a.techSavviness.toLowerCase()}"><h3>${escape(task.title)}</h3><div class="task-meta"><span>Owner: ${escape(task.owner)}</span><span>Target: ${escape(task.targetDate)}</span><span>Status: ${escape(task.status)}</span></div><p><strong>Expected outcome:</strong> ${escape(task.outcome)}</p>
-      ${guide.length?`<div class="guide"><strong>Micro-guide</strong><ol>${guide.map((step,i)=>`<li>${escape(step)} <button class="text-button" type="button" data-help-task="${task.id}" data-help-step="${i+1}">Get help</button></li>`).join("")}</ol></div>`:""}
+      ${guide.length?`<div class="guide"><strong>Micro-guide</strong>${task.screenshot?`<p><strong>Screenshot:</strong> ${escape(task.screenshot)}</p>`:""}${videoUrl?`<p><strong>Video:</strong> <a href="${escape(videoUrl)}" target="_blank" rel="noopener noreferrer">Open guide video</a></p>`:""}<ol>${guide.map((step,i)=>`<li>${escape(step)} <button class="text-button" type="button" data-help-task="${task.id}" data-help-step="${i+1}">Get help</button></li>`).join("")}</ol></div>`:""}
       ${state.role==="cs"?`<label>Status<select data-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select></label>`:""}</article>`;
   }
 
@@ -128,7 +128,7 @@
     const progress=phase1.length?Math.round(phase1.filter(t=>t.status==="Done").length/phase1.length*100):0;
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">${customer?"CUSTOMER MAGIC-LINK VIEW":"LIVE CS DASHBOARD"}</p><h2>${escape(a.name)} activation plan</h2></div><span class="pilot-badge">${escape(a.techSavviness)} tech-savviness</span></div>
       ${customer?'<div class="pilot-actions customer-share"><button id="copy-link" class="button secondary" type="button">Copy magic-link view</button></div>':`<section class="pilot-panel full"><h3>Gap Detector</h3>${flags(a).length?flags(a).map(gapBadge).join(" "):"<span class='gap native'>No flags</span>"}</section>
-      <section class="pilot-panel full guide-builder"><h3>Attach micro-guide</h3><div class="pilot-fields"><label>Task<select id="guide-task">${a.tasks.map(t=>`<option value="${t.id}">${escape(t.title)}</option>`).join("")}</select></label><label>3–5 steps<textarea id="guide-steps" rows="4"></textarea></label><div class="full pilot-actions"><button id="save-guide" class="button secondary" type="button">Attach guide</button></div></div></section>`}
+      <section class="pilot-panel full guide-builder"><h3>Attach micro-guide</h3><div class="pilot-fields"><label>Task<select id="guide-task">${a.tasks.map(t=>`<option value="${t.id}">${escape(t.title)}</option>`).join("")}</select></label><label>Screenshot placeholder<input id="guide-screenshot" maxlength="240" placeholder="e.g. settings-page.png"></label><label>Video embed URL<input id="guide-video" type="url" placeholder="https://..."></label><label class="full">3–5 plain-English steps<textarea id="guide-steps" rows="4"></textarea></label><div class="full pilot-actions"><button id="save-guide" class="button secondary" type="button">Attach guide</button></div></div></section>`}
       <section class="pilot-panel full"><div class="phase-head"><h3>Phase 1: First Win (Live Now)</h3><strong>${progress}% complete</strong></div>${phase1.map(taskCard).join("")||"<p>No Phase 1 tasks yet. Generate a plan from the Sales Handoff.</p>"}</section>
       <section class="pilot-panel full"><h3>Phase 2: Later</h3>${phase2.map(taskCard).join("")||"<p>No Phase 2 tasks yet.</p>"}</section>`;
     document.querySelectorAll("[data-task-status]").forEach(select=>select.addEventListener("change",()=>{const task=a.tasks.find(t=>t.id===select.dataset.taskStatus);task.status=select.value;save();render();}));
@@ -141,7 +141,10 @@
     const a=account(), task=a.tasks.find(t=>t.id===document.getElementById("guide-task").value);
     const guide=split(document.getElementById("guide-steps").value.replace(/\n/g,";"));
     if(!task||guide.length<3||guide.length>5){alert("Choose a task and enter 3–5 guide steps.");return;}
-    task.guide=guide;save();render();
+    task.guide=guide;
+    task.screenshot=document.getElementById("guide-screenshot").value.trim();
+    task.videoUrl=document.getElementById("guide-video").value.trim();
+    save();render();
   }
 
   function copyMagicLink() {
@@ -153,13 +156,19 @@
   function customerFromUrl() {
     try {
       const payload=JSON.parse(decodeURIComponent(new URL(location.href).searchParams.get("data")));
-      state.accounts=[payload];state.accountId=payload.id;refreshAccounts();tasks(true);
+      state.accounts=[payload];state.accountId=payload.id;refreshAccounts();
+      document.body.classList.add("customer-share-view");
+      tasks(true);
     } catch { content.innerHTML="<div class='pilot-panel'><h2>This magic link could not be opened.</h2></div>"; }
   }
 
   function support() {
     const a=account();
-    content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">SUPPORT AGENT VIEW</p><h2>${escape(a.name)} live context</h2></div></div><div class="pilot-grid"><section class="pilot-panel"><h3>Handoff</h3><p>${escape(a.pain)}</p><p><strong>Problems:</strong> ${escape(a.problems)}</p><p><strong>Outcomes:</strong> ${escape(a.outcomes)}</p></section><section class="pilot-panel"><h3>Activation</h3><p>Tech-savviness: ${escape(a.techSavviness)}</p><p>Gap flags: ${flags(a).length}</p><p>Tickets: ${a.tickets.length}</p></section></div>`;
+    const stuckTask=a.tasks.find(t=>t.id===state.supportTask);
+    content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">SUPPORT AGENT VIEW</p><h2>${escape(a.name)} live context</h2><p>Customer context is grouped for one concise support response.</p></div></div><div class="pilot-grid">
+      <section class="pilot-panel"><h3>Sales handoff</h3><p>${escape(a.pain)||"No primary pain point recorded."}</p><p><strong>Problems:</strong> ${escape(a.problems)||"Not recorded"}</p><p><strong>Expected outcomes:</strong> ${escape(a.outcomes)||"Not recorded"}</p><p><strong>Promised workarounds:</strong> ${escape(a.workarounds)||"None"}</p></section>
+      <section class="pilot-panel"><h3>Activation context</h3><p><strong>Tech-savviness:</strong> ${escape(a.techSavviness)}</p><p><strong>Gap flags:</strong> ${flags(a).length}</p><p><strong>Stuck point:</strong> ${stuckTask?escape(stuckTask.title)+" · guide step "+escape(state.supportStep):"No task selected"}</p><p><strong>Tickets:</strong> ${a.tickets.length}</p></section>
+      <section class="pilot-panel full"><h3>Suggested support response</h3><p>Confirm the customer’s goal, restate the exact stuck step, give one clear action, and ask for completion or the specific error.</p></section></div>`;
   }
 
   function openSupport(taskId,step) {
@@ -172,18 +181,19 @@
   function render() {
     const a=account();
     document.querySelectorAll("[data-role]").forEach(button=>button.classList.toggle("active",button.dataset.role===state.role));
-    roleSelect.value=state.role;
     if (!a) { empty(); return; }
     if (state.role==="sales") sales();
     if (state.role==="cs") tasks(false);
     if (state.role==="customer") tasks(true);
     if (state.role==="support") support();
+    const phase1=a.tasks.filter(t=>t.phase==="phase1");
+    const firstWin=phase1.find(t=>t.status==="Done");
+    document.getElementById("metric-time").textContent=firstWin?(firstWin.targetDate||"—"):"—";
     document.getElementById("metric-gaps").textContent=flags(a).length;
     document.getElementById("metric-tickets").textContent=a.tickets.length;
   }
 
   accountSelect.addEventListener("change",()=>{state.accountId=accountSelect.value;render();});
-  roleSelect.addEventListener("change",()=>{state.role=roleSelect.value;render();});
   document.querySelectorAll("[data-role]").forEach(button=>button.addEventListener("click",()=>{state.role=button.dataset.role;render();}));
   document.getElementById("new-account-button").addEventListener("click",createForm);
   document.getElementById("feedback-button").addEventListener("click",()=>document.getElementById("feedback-dialog").showModal());
