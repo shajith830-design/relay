@@ -138,6 +138,13 @@ export default {
     if (pathname === "/solutions") {
       return env.ASSETS.fetch(request);
     }
+    if (pathname === "/") {
+      requestUrl.pathname = "/index.html";
+      const response = await env.ASSETS.fetch(new Request(requestUrl, request));
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "no-store, max-age=0");
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
     if (pathname === "/pilot-onboarding.html") {
       requestUrl.pathname = "/pilot-onboarding";
       return Response.redirect(requestUrl, 301);
