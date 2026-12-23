@@ -22,7 +22,7 @@ test("Cloudflare configuration routes production and backend requests through Re
   const worker = readFileSync(path.join(__dirname, "..", "cloudflare-worker.mjs"), "utf8");
   assert.match(worker, /pathname === "\/features-services"/);
   assert.match(worker, /pathname === "\/solutions"/);
-  assert.match(worker, /pathname = "\/features-services\.html"/);
+  assert.match(worker, /pathname = "\/solutions\.html"/);
   assert.match(configuration, /"\/features-services"/);
   assert.match(configuration, /"\/solutions"/);
   assert.match(worker, /006_customer_portal_notifications_integrations\.sql/);

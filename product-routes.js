@@ -128,9 +128,9 @@ function requiredText(value, maxLength) {
   return text.length > 0 && text.length <= maxLength ? text : "";
 }
 
-function getWorkspacePlanDetails(plan, customLimits, founding50Status) {
+function getWorkspacePlanDetails(plan, customLimits, founding50Status, trialType) {
   const details = getPlanDetails(plan, customLimits);
-  if (!founding50Status || founding50Status === "converted") return details;
+  if (!founding50Status || founding50Status === "converted" || trialType === "standard") return details;
   return {
     ...details,
     features: {
@@ -2101,11 +2101,7 @@ function installProductRoutes(app, db, isProduction) {
   });
 
   app.get("/api/product/founding50/availability", async (_req, res) => {
-    const enrolled = Number((await database.prepare(`
-      SELECT COUNT(*) AS count FROM product_founding50_workspaces
-      WHERE status IN ('active', 'conversion_requested')
-    `).get()).count);
-    return res.json({ available: enrolled < 50, remaining: Math.max(0, 50 - enrolled) });
+    return res.json({ available: true, remaining: null });
   });
 
   app.post("/api/product/founding50/register", sameOrigin,
@@ -2134,16 +2130,6 @@ function installProductRoutes(app, db, isProduction) {
       try {
         const passwordHash = await makePasswordHash(password);
         const created = await database.transaction(async () => {
-          await database.prepare("SELECT pg_advisory_xact_lock(707082042)").get();
-          const enrolled = Number((await database.prepare(`
-            SELECT COUNT(*) AS count FROM product_founding50_workspaces
-            WHERE status IN ('active', 'conversion_requested')
-          `).get()).count);
-          if (enrolled >= 50) {
-            const error = new Error("All 50 Founding 50 workspaces are currently taken.");
-            error.code = "FOUNDING50_FULL";
-            throw error;
-          }
           const user = await database.prepare(`
             INSERT INTO product_users (username, email, password_hash) VALUES ($1, $2, $3)
             RETURNING id, username, email
@@ -2155,7 +2141,7 @@ function installProductRoutes(app, db, isProduction) {
             INSERT INTO product_memberships (workspace_id, user_id, role)
             VALUES ($1, $2, 'owner')
           `).run(workspace.id, user.id);
-          const expiresAt = new Date(Date.now() + 60 * 86400000).toISOString();
+          const expiresAt = new Date(Date.now() + 30 * 86400000).toISOString();
           await database.prepare(`
             INSERT INTO product_workspace_subscriptions
               (workspace_id, expires_at, plan, member_limit, active_implementation_limit, template_limit)
@@ -2163,20 +2149,9 @@ function installProductRoutes(app, db, isProduction) {
           `).run(workspace.id, expiresAt);
           await database.prepare(`
             INSERT INTO product_founding50_workspaces
-              (workspace_id, participant_name, company_name, discovery_source)
-            VALUES ($1, $2, $3, $4)
+              (workspace_id, participant_name, company_name, discovery_source, trial_type)
+            VALUES ($1, $2, $3, $4, 'standard')
           `).run(workspace.id, participantName, companyName, discoverySource);
-          await database.prepare(`
-            INSERT INTO product_founding50_benefits (workspace_id, benefit_key)
-            VALUES
-              ($1, 'free_access'),
-              ($1, 'onboarding_audit'),
-              ($1, 'workflow_template'),
-              ($1, 'improvement_report'),
-              ($1, 'founding_recognition'),
-              ($1, 'social_spotlight'),
-              ($1, 'member_certificate')
-          `).run(workspace.id);
           return { user, workspace, expiresAt };
         });
         const rawToken = randomBytes(32).toString("base64url");
@@ -2193,14 +2168,13 @@ function installProductRoutes(app, db, isProduction) {
           redirect: "/product.html"
         });
       } catch (error) {
-        if (error.code === "FOUNDING50_FULL") return sendError(res, 409, error.message);
         if (error.code === "23505") {
           return sendError(res, 409, error.constraint === "product_users_email_key"
             ? "That contact email is already in use. Leave it blank or use a different email."
             : "That username is already in use. Choose another.");
         }
-        console.error("Founding 50 registration failed:", error.message);
-        return sendError(res, 500, "Your Founding 50 account could not be created. Please try again.");
+        console.error("Free trial registration failed:", error.message);
+        return sendError(res, 500, "Your trial workspace could not be created. Please try again.");
       }
     });
 
@@ -2537,7 +2511,8 @@ function installProductRoutes(app, db, isProduction) {
         const membership = await (database.prepare(`
           SELECT w.id, w.name, m.role, s.expires_at AS subscription_expires_at, s.plan,
             s.member_limit, s.active_implementation_limit, s.template_limit,
-            beta.status AS founding50_status, beta.registered_at AS founding50_registered_at,
+            beta.status AS founding50_status, beta.trial_type AS free_trial_type,
+            beta.registered_at AS founding50_registered_at,
             beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan,
             beta.participant_name AS founding50_participant_name
           FROM product_memberships m
@@ -2571,6 +2546,7 @@ function installProductRoutes(app, db, isProduction) {
             registeredAt: membership.founding50_registered_at,
             lastActiveAt: membership.founding50_last_active_at,
             selectedPlan: membership.founding50_selected_plan,
+            trialType: membership.free_trial_type,
             trialEnded: Date.parse(membership.subscription_expires_at) <= Date.now()
           } : null
         };
@@ -2583,7 +2559,7 @@ function installProductRoutes(app, db, isProduction) {
         memberLimit: workspace.memberLimit,
         activeImplementationLimit: workspace.activeImplementationLimit,
         templateLimit: workspace.templateLimit
-      }, workspace.founding50?.status);
+      }, workspace.founding50?.status, workspace.founding50?.trialType);
 
       const rawToken = randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
@@ -2625,7 +2601,8 @@ function installProductRoutes(app, db, isProduction) {
       SELECT s.user_id, s.workspace_id, s.expires_at, u.email, u.username, w.name AS workspace_name, m.role,
         subscription.expires_at AS subscription_expires_at, subscription.plan,
         subscription.member_limit, subscription.active_implementation_limit, subscription.template_limit,
-        beta.status AS founding50_status, beta.registered_at AS founding50_registered_at,
+        beta.status AS founding50_status, beta.trial_type AS free_trial_type,
+        beta.registered_at AS founding50_registered_at,
         beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan,
         beta.participant_name AS founding50_participant_name
       FROM product_sessions s
@@ -2641,10 +2618,11 @@ function installProductRoutes(app, db, isProduction) {
       clearSessionCookie(res, isProduction);
       return sendError(res, 401, "Your session expired. Sign in again.");
     }
-    const isFounding50 = Boolean(session.founding50_status && session.founding50_status !== "converted");
+    const isTrial = Boolean(session.founding50_status && session.founding50_status !== "converted");
+    const isLegacyFounding50 = isTrial && session.free_trial_type !== "standard";
     const subscriptionExpired = !session.subscription_expires_at
       || Date.parse(session.subscription_expires_at) <= Date.now();
-    if (subscriptionExpired && !isFounding50) {
+    if (subscriptionExpired && !isTrial) {
       await (database.prepare("DELETE FROM product_sessions WHERE token_hash = $1").run(hashToken(token)));
       clearSessionCookie(res, isProduction);
       return res.status(403).json({
@@ -2666,26 +2644,18 @@ function installProductRoutes(app, db, isProduction) {
         memberLimit: session.member_limit,
         activeImplementationLimit: session.active_implementation_limit,
         templateLimit: session.template_limit
-      }, session.founding50_status),
-      founding50: isFounding50 ? {
+      }, session.founding50_status, session.free_trial_type),
+      founding50: isTrial ? {
         status: session.founding50_status,
         participantName: session.founding50_participant_name,
         registeredAt: session.founding50_registered_at,
         lastActiveAt: session.founding50_last_active_at,
         selectedPlan: session.founding50_selected_plan,
+        trialType: session.free_trial_type,
         trialEnded: subscriptionExpired
       } : null
     };
-    if (isFounding50) {
-      if (req.path.startsWith("/api/product/integrations/")
-        || req.path.startsWith("/api/product/crm-import-drafts")
-        || req.path.startsWith("/api/product/external-action-approvals")) {
-        return sendError(res, 403, "Integrations and Ray are unavailable during the Founding 50 trial. Ray returns after payment; integrations follow your paid plan.");
-      }
-      await database.prepare(`
-        UPDATE product_founding50_workspaces SET last_active_at = CURRENT_TIMESTAMP
-        WHERE workspace_id = $1 AND status = 'active'
-      `).run(req.product.workspaceId);
+    if (isTrial) {
       const endingPaths = new Set([
         "/api/product/me",
         "/api/product/founding50/status",
@@ -2696,11 +2666,22 @@ function installProductRoutes(app, db, isProduction) {
       if (subscriptionExpired
         && !(req.method === "GET" && endingPaths.has(req.path))
         && !(req.method === "POST" && endingPaths.has(req.path))) {
-        return sendError(res, 403, "Your 60-day Founding 50 trial has ended. Choose a plan or permanently delete this workspace.");
+        return sendError(res, 403, "Your 30-day free trial has ended. Choose a plan to continue or delete this workspace.");
       }
+    }
+    if (isLegacyFounding50) {
+      if (req.path.startsWith("/api/product/integrations/")
+        || req.path.startsWith("/api/product/crm-import-drafts")
+        || req.path.startsWith("/api/product/external-action-approvals")) {
+        return sendError(res, 403, "Integrations and Ray are unavailable during this legacy trial. They return after payment according to your paid plan.");
+      }
+      await database.prepare(`
+        UPDATE product_founding50_workspaces SET last_active_at = CURRENT_TIMESTAMP
+        WHERE workspace_id = $1 AND status = 'active'
+      `).run(req.product.workspaceId);
       if (session.founding50_status === "suspended"
         && !["/api/product/me", "/api/product/founding50/status", "/api/product/founding50/delete"].includes(req.path)) {
-        return sendError(res, 403, "This Founding 50 seat was released after inactivity. Contact Relay to ask about reactivating this workspace.");
+        return sendError(res, 403, "This legacy trial was paused after inactivity. Contact Relay to ask about reactivating this workspace.");
       }
       if (session.founding50_status === "active" && !subscriptionExpired
         && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method)
@@ -2791,7 +2772,7 @@ function installProductRoutes(app, db, isProduction) {
   app.get("/api/product/founding50/status", requireSession, async (req, res) => {
     if (!req.product.founding50) return sendError(res, 404, "This workspace is not part of Founding 50.");
     const row = await database.prepare(`
-      SELECT beta.status, beta.registered_at, beta.last_active_at, beta.selected_plan,
+      SELECT beta.status, beta.trial_type, beta.registered_at, beta.last_active_at, beta.selected_plan,
         beta.spotlight_approved_at, subscription.expires_at,
         subscription.expires_at <= CURRENT_TIMESTAMP AS trial_completed
       FROM product_founding50_workspaces beta
@@ -2830,6 +2811,7 @@ function installProductRoutes(app, db, isProduction) {
     `).all(req.product.workspaceId);
     return res.json({
       status: row.status,
+      trialType: row.trial_type,
       registeredAt: row.registered_at,
       expiresAt: row.expires_at,
       selectedPlan: row.selected_plan,

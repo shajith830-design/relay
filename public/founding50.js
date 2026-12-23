@@ -24,14 +24,14 @@ async function initializeFounding50() {
   const ending = new URLSearchParams(window.location.search).get("ending") === "1";
   if (!ending) {
     try {
-      const { available, remaining } = await foundingRequest("/api/product/founding50/availability");
+      const { available } = await foundingRequest("/api/product/founding50/availability");
       const status = document.getElementById("founding-seat-status");
       const submit = document.getElementById("founding-register-button");
       if (!available) {
-        status.textContent = "All 50 Founding 50 workspaces are currently taken.";
+        status.textContent = "Free trial signup is unavailable right now.";
         submit.disabled = true;
       } else {
-        status.textContent = `${remaining} ${remaining === 1 ? "seat" : "seats"} left.`;
+        status.textContent = "Free for 30 days. Payment is required to continue.";
       }
     } catch (error) {
       showFoundingStatus("founding-seat-status", error.message);
@@ -78,7 +78,7 @@ async function initializeFounding50() {
     event.preventDefault();
     const form = event.currentTarget;
     const submit = form.querySelector("button[type=submit]");
-    if (!window.confirm("Permanently delete this Founding 50 workspace and all its data? This cannot be undone.")) return;
+    if (!window.confirm("Permanently delete this Relay workspace and all its data? This cannot be undone.")) return;
     submit.disabled = true;
     try {
       await foundingRequest("/api/product/founding50/delete", {
@@ -92,6 +92,11 @@ async function initializeFounding50() {
     }
   });
   document.getElementById("founding-spotlight-approved").checked = status.spotlightApproved;
+  if (status.trialType === "standard") {
+    const benefitsSection = document.querySelector("[aria-labelledby='founding-benefits-title']");
+    if (benefitsSection) benefitsSection.hidden = true;
+    document.getElementById("founding-spotlight-form").hidden = true;
+  }
   const benefitLabels = {
     free_access: "60 days of free Relay access",
     onboarding_audit: "Personalised customer onboarding audit",
@@ -104,7 +109,7 @@ async function initializeFounding50() {
   const benefitList = document.getElementById("founding-benefit-status");
   for (const benefit of status.benefits || []) {
     const item = document.createElement("li");
-    const label = benefitLabels[benefit.benefit_key] || "Founding 50 benefit";
+    const label = benefitLabels[benefit.benefit_key] || "Trial benefit";
     item.textContent = `${label}: ${benefit.delivered_at ? "delivered" : "pending"}`;
     benefitList.append(item);
   }

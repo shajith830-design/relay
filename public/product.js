@@ -1734,7 +1734,7 @@ function renderPlanSummary() {
   const seatUsage = (usage.members || 0) + (usage.pendingInvites || 0);
   document.getElementById("plan-summary-title").textContent = `${plan.name} plan`;
   document.getElementById("plan-summary-description").textContent =
-    plan.code === "custom" ? "Custom pricing and agreed workspace limits." : `${plan.code === "starter" ? "₹2,999" : "₹3,999"} per month before applicable taxes.`;
+    plan.code === "custom" ? "Custom pricing and agreed workspace limits." : `${plan.code === "starter" ? "$29" : "$49"} per month before applicable taxes.`;
   document.getElementById("plan-usage").innerHTML = [
     ["Team members", seatUsage, formatLimit(plan.memberLimit)],
     ["Active implementations", usage.activeImplementations || 0, formatLimit(plan.activeImplementationLimit)],
