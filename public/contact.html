@@ -58,22 +58,24 @@
 <body class="page-contact">
   <header class="topbar"><div class="wrap nav">
     <a class="brand" href="index.html" aria-label="Relay Automation home"><img src="assets/Futuristic%20RA%20Tech%20Monogram%20Logo.png" alt=""><span class="brand-name"><span class="brand-relay">Relay</span><span class="brand-automation">Automation</span></span></a>
-    <div class="nav-actions"><a class="nav-login" href="product.html">Log in</a><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu" aria-label="Open menu"><span></span><span></span><span></span></button></div>
+    <div class="nav-actions"><a class="nav-login" href="product.html">Log in</a><a class="button nav-demo" href="product.html?demo=workspace">Explore Sample Workspace <span aria-hidden="true">→</span></a><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu" aria-label="Open menu"><span></span><span></span><span></span></button></div>
     <nav class="menu-panel" id="site-menu" aria-label="Main menu">
       <a href="index.html">Home</a><a href="about.html">About</a><a href="/solutions">Our Solutions</a><a href="pricing.html">Pricing</a><a href="contact.html" aria-current="page">Contact Us</a>
     </nav>
   </div></header>
   <main>
-    <section class="page-hero story-hero"><div class="wrap story-hero-grid"><div class="story-hero-copy"><p class="eyebrow">CONTACT RELAY</p><h1>Start with the conversation you need.</h1><p>Explore a walkthrough for your team or send a question about Relay and the 30-day trial.</p><div class="hero-actions"><a class="button" href="#sales-intent">Book 15-Min Walkthrough</a><a class="button light" href="#question-intent">Ask a Question</a></div></div><figure class="story-hero-art"><img src="assets/relay-contact-story.svg" alt="Illustration of a customer and Relay teammate discussing an onboarding workflow"><figcaption>A direct route to the right conversation.</figcaption></figure></div></section>
+    <section class="page-hero story-hero"><div class="wrap story-hero-grid"><div class="story-hero-copy"><p class="eyebrow"><span class="electric-overline-mark" aria-hidden="true">⌁</span> CONTACT RELAY</p><h1>Let’s make your onboarding handoffs clearer.</h1><p>Tell us what your team is trying to improve. We’ll talk through your process and whether Relay may be a fit. No wiring diagram required.</p></div><figure class="story-hero-art"><img src="assets/relay-contact-story.svg" alt="A customer and Relay teammate exchanging an onboarding question"><figcaption>Bring a question. We’ll take it from there.</figcaption></figure></div></section>
     <section class="section" id="contact-options" aria-labelledby="contact-options-title"><div class="wrap">
-      <div class="section-head"><p class="eyebrow">CHOOSE A STARTING POINT</p><h2 id="contact-options-title">What would you like to discuss?</h2><p>Pick a route, then share a few details so we can direct your message.</p></div>
-      <div class="contact-intents">
-        <article class="contact-intent-card" id="sales-intent"><p class="eyebrow">FOR YOUR TEAM</p><h3>See how Relay could fit your workflow.</h3><p>Talk through your onboarding process, team size, and the handoffs you want to improve.</p><button class="button" type="button" data-inquiry-intent="Sales inquiry" aria-controls="contact-form-panel" aria-expanded="false" aria-pressed="false">Book 15-Min Walkthrough</button></article>
-        <article class="contact-intent-card" id="question-intent"><p class="eyebrow">A QUICK QUESTION</p><h3>Ask about Relay or the trial.</h3><p>Send a product, plan, or 30-day trial question and include the context that matters.</p><button class="button light" type="button" data-inquiry-intent="Contact inquiry" aria-controls="contact-form-panel" aria-expanded="false" aria-pressed="false">Ask a Question</button></article>
+      <div class="contact-signal-picker" aria-labelledby="contact-options-title">
+        <p class="eyebrow" id="contact-options-title">PICK A STARTING POINT</p>
+        <button type="button" data-contact-prompt="We lose track of who owns the next step during customer onboarding." data-contact-line="handoff" aria-pressed="false"><span class="contact-patch-port" aria-hidden="true"><i></i></span><span class="contact-patch-copy"><small>TEAM COORDINATION</small><strong>Ownership and handoffs</strong><em>WHO DOES WHAT?</em></span><span class="contact-patch-arrow" aria-hidden="true">↘</span></button>
+        <button type="button" data-contact-prompt="Customer setup information arrives through different messages, and it is hard to see what is still missing." data-contact-line="setup" aria-pressed="false"><span class="contact-patch-port" aria-hidden="true"><i></i></span><span class="contact-patch-copy"><small>CUSTOMER SETUP</small><strong>Requests and missing details</strong><em>WHAT’S STILL NEEDED?</em></span><span class="contact-patch-arrow" aria-hidden="true">↘</span></button>
+        <button type="button" data-contact-prompt="It is difficult to see which onboarding steps are complete and what is still needed before launch." data-contact-line="readiness" aria-pressed="false"><span class="contact-patch-port" aria-hidden="true"><i></i></span><span class="contact-patch-copy"><small>LAUNCH READINESS</small><strong>Progress and next steps</strong><em>WHAT’S LEFT TO DO?</em></span><span class="contact-patch-arrow" aria-hidden="true">↘</span></button>
+        <p class="contact-signal-status" id="contact-signal-status" role="status" aria-live="polite">Choose a starting point to draft a message. Nothing is sent until you press Send.</p>
       </div>
-      <div class="contact-form-panel" id="contact-form-panel" hidden>
-        <form class="form-card" id="inquiry-form" data-inquiry-type="Contact inquiry" aria-labelledby="inquiry-title">
-          <div class="contact-form-heading"><h2 id="inquiry-title">Ask Relay a question</h2><p id="inquiry-intro">A short note is enough to get the conversation started.</p></div>
+      <div class="contact-form-panel" id="contact-form-panel">
+        <form class="form-card" id="inquiry-form" data-inquiry-type="Sales inquiry" aria-labelledby="inquiry-title">
+          <div class="contact-form-heading"><h2 id="inquiry-title">Request a walkthrough or ask a question</h2><p id="inquiry-intro">Tell us about your team and the onboarding handoffs you want to improve.</p></div>
           <div class="form-grid">
             <div class="field-group"><label for="name">Your name</label><input class="field" id="name" name="name" autocomplete="name" maxlength="120" required></div>
             <div class="field-group"><label for="company">Company name</label><input class="field" id="company" name="company" autocomplete="organization" maxlength="160" required></div>
@@ -106,6 +108,7 @@
   </main>
   <footer class="foot"><div class="wrap foot-inner"><a class="brand" href="index.html"><img src="assets/Futuristic%20RA%20Tech%20Monogram%20Logo.png" alt=""><span class="brand-name"><span class="brand-relay">Relay</span><span class="brand-automation">Automation</span></span></a><div class="foot-links"><a href="index.html">Home</a><a href="/solutions">Solutions</a><a href="pricing.html">Pricing</a><a href="about.html">About</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a></div><span class="small-print">© 2026 Relay Automation — B2B customer onboarding workspace.</span></div></footer>
   <script src="relay-form.js" defer></script>
+  <script src="relay-interactions.js" defer></script>
   <script src="relay-nav.js" defer></script>
   <script src="relay-motion.js" defer></script>
   <script src="relay-justonecx.js" defer></script>

@@ -131,9 +131,8 @@ export default {
       requestUrl.pathname = "/solutions";
       return Response.redirect(requestUrl, 301);
     }
-    if (pathname === "/solutions" || pathname === "/solutions.html") {
-      requestUrl.pathname = "/solutions.html";
-      return env.ASSETS.fetch(new Request(requestUrl, request));
+    if (pathname === "/solutions") {
+      return env.ASSETS.fetch(request);
     }
     if (!isBackendPath(pathname)) {
       return env.ASSETS.fetch(request);
