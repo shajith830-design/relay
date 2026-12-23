@@ -19,7 +19,18 @@
 .page-contact .form-layout { align-items: start; }
 .page-contact .contact-signal-picker { background: linear-gradient(145deg, #f8f5ff 0%, #fff 57%, #f0fbf7 100%); }
 .page-contact .contact-signal-picker button { min-height: 72px; background: rgb(255 255 255 / 83%); }
+.page-contact .relay-feature-overview { border: 1px solid #dde5ec; border-radius: 18px; padding: clamp(22px, 4vw, 42px); background: #fff; }
+.page-contact .relay-feature-overview-heading { max-width: 760px; margin-bottom: 28px; }
+.page-contact .relay-feature-overview-heading h2 { margin: 8px 0 10px; }
+.page-contact .relay-feature-overview-heading > p:last-child { color: #526878; }
+.page-contact .relay-feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.page-contact .relay-feature-grid article { min-height: 168px; border: 1px solid #e3e8ee; border-radius: 12px; padding: 18px; background: #fbfcfd; }
+.page-contact .relay-feature-grid h3 { margin: 0 0 8px; font-size: 17px; }
+.page-contact .relay-feature-grid p { margin: 0; color: #526878; font-size: 14px; line-height: 1.55; }
+.page-contact .contact-form-panel { margin-top: 32px; }
 .page-contact .form-card { border-radius: 14px; box-shadow: 0 16px 38px -32px rgb(16 42 67 / 28%); }
+@media (max-width: 900px) { .page-contact .relay-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .page-contact .relay-feature-grid { grid-template-columns: 1fr; } .page-contact .relay-feature-grid article { min-height: 0; } }
 /* The Home hero is an onboarding snapshot first; the relay trace is a quiet connector detail. */
 .home-page .hero-switchboard { overflow: visible; border: 1px solid #e0e7f0; border-radius: 22px; padding: clamp(18px, 2.5vw, 25px); background: radial-gradient(circle at 98% 3%, rgb(255 211 155 / 38%), transparent 24%), linear-gradient(145deg, #fff 0%, #fbfaff 57%, #f2fbf7 100%); color: #244055; box-shadow: 0 30px 75px -45px rgb(48 66 102 / 38%), 0 3px 10px rgb(31 61 79 / 5%); }
 .home-page .hero-switchboard::before { inset: 0; border-radius: inherit; background-image: linear-gradient(90deg, transparent 49.7%, rgb(123 102 191 / 7%) 50%, transparent 50.3%); background-size: 54px 54px; mask-image: linear-gradient(135deg, transparent 15%, #000 100%); }
