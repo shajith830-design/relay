@@ -20,6 +20,11 @@ test("Cloudflare configuration routes production and backend requests through Re
   assert.doesNotThrow(() => validateCloudflareConfig(configuration));
   assert.match(configuration, /"crons"\s*:\s*\[\s*"\*\/5 \* \* \* \*"\s*,\s*"0 0 \* \* \*"\s*\]/);
   const worker = readFileSync(path.join(__dirname, "..", "cloudflare-worker.mjs"), "utf8");
+  assert.match(worker, /pathname === "\/features-services"/);
+  assert.match(worker, /pathname === "\/solutions"/);
+  assert.match(worker, /pathname = "\/features-services\.html"/);
+  assert.match(configuration, /"\/features-services"/);
+  assert.match(configuration, /"\/solutions"/);
   assert.match(worker, /006_customer_portal_notifications_integrations\.sql/);
   assert.match(worker, /007_customer_contact_escalation\.sql/);
   assert.match(worker, /008_client_onboarding_collaboration\.sql/);

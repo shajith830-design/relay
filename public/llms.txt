@@ -24,7 +24,7 @@ Relay organizes onboarding work; it does not automatically configure a customer'
 ## Official pages
 
 - [Home](https://relayautomation.tech/)
-- [Solutions](https://relayautomation.tech/features-services)
+- [Solutions](https://relayautomation.tech/solutions)
 - [About](https://relayautomation.tech/about)
 - [Founder: Mohamed Shajith](https://relayautomation.tech/founder)
 - [Pricing](https://relayautomation.tech/pricing)

@@ -1,5 +1,41 @@
 "use strict";
 
+const inquiryPanel = document.getElementById("contact-form-panel");
+const inquiryForm = document.getElementById("inquiry-form");
+
+if (inquiryPanel && inquiryForm) {
+  const inquiryTitle = document.getElementById("inquiry-title");
+  const inquiryIntro = document.getElementById("inquiry-intro");
+  const nameField = document.getElementById("name");
+
+  document.querySelectorAll("[data-inquiry-intent]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const intent = button.dataset.inquiryIntent;
+      if (!["Sales inquiry", "Contact inquiry"].includes(intent)) return;
+
+      inquiryForm.dataset.inquiryType = intent;
+      inquiryTitle.textContent = intent === "Sales inquiry"
+        ? "Request a 15-Min Walkthrough"
+        : "Ask Relay a question";
+      inquiryIntro.textContent = intent === "Sales inquiry"
+        ? "Tell us about your team and include a few times that could work."
+        : "A short note is enough to get the conversation started.";
+      inquiryPanel.hidden = false;
+      document.querySelectorAll("[data-inquiry-intent]").forEach((item) => {
+        const selected = item === button;
+        item.setAttribute("aria-expanded", String(selected));
+        item.setAttribute("aria-pressed", String(selected));
+        item.closest(".contact-intent-card")?.setAttribute("aria-current", String(selected));
+      });
+      inquiryPanel.scrollIntoView({
+        block: "start",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
+      });
+      nameField.focus({ preventScroll: true });
+    });
+  });
+}
+
 document.querySelectorAll("#inquiry-form").forEach((form) => {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

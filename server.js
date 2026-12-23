@@ -88,6 +88,13 @@ app.get("/product", (req, res) => {
   const query = req.originalUrl.slice("/product".length);
   return res.redirect(302, `/product.html${query}`);
 });
+app.get("/solutions", (_req, res) => {
+  res.sendFile(path.join(__dirname, "public", "features-services.html"));
+});
+app.get(["/features-services", "/features-services.html"], (req, res) => {
+  const suffix = req.originalUrl.slice(req.path.length);
+  return res.redirect(301, `/solutions${suffix}`);
+});
 if (process.env.RELAY_CLOUDFLARE_WORKER !== "1") {
   app.use(express.static(path.join(__dirname, "public"), {
     etag: true,

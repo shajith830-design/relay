@@ -30,7 +30,10 @@
       "/health",
       "/healthz",
       "/inquiries",
-      "/admin/*"
+      "/admin/*",
+      "/features-services",
+      "/features-services.html",
+      "/solutions"
     ],
     "not_found_handling": "404-page"
   },

@@ -81,27 +81,22 @@ test("landing page focuses on the onboarding workflow and sample workspace", () 
   const publicDir = path.join(__dirname, "..", "public");
   const homePage = readFileSync(path.join(publicDir, "index.html"), "utf8");
 
-  assert.match(homePage, /The zero-bloat, zero-login customer handoff tool for lean SaaS teams/);
+  assert.match(homePage, /Take onboarding from kickoff to a clear path to go-live/);
   assert.match(homePage, /data-circuit-preview/);
-  assert.match(homePage, /COIL · TRIGGER.*CONTACTS · CUSTOMER TASKS.*SWITCHBOARD · SCOPE.*STATUS LED · READINESS/s);
-  assert.match(homePage, /Verify GSTIN \+ KYC status/);
-  assert.match(homePage, /Record sandbox UAT sign-off/);
+  assert.match(homePage, /role="tab".*Internal team.*Customer portal/s);
+  assert.match(homePage, /data-advance-review/);
+  assert.match(readFileSync(path.join(publicDir, "relay-home-circuit.js"), "utf8"), /states = \["Pending", "Reviewed", "Approved"\]/);
   assert.match(homePage, /Sampurna Commerce/);
-  assert.match(homePage, /DEMO SCENARIO/);
+  assert.match(homePage, /SAMPLE DATA/);
   assert.doesNotMatch(homePage, /A hands-on illustration using fictional technical setup data|Simulation only/i);
   assert.doesNotMatch(homePage, /Maya Chen|Acme|Northstar|PacketPath/);
   assert.match(homePage, /relay-home-circuit\.js/);
-  assert.match(homePage, /class="home-process-path"/);
+  assert.match(homePage, /class="home-flow-tabs"/);
   assert.match(homePage, /product\.html\?demo=workspace/);
-  assert.match(homePage, /DEMO SCENARIO/);
   assert.doesNotMatch(homePage, /id="(?:delay-estimator-form|calm-range|nudge-writer-form)"|relay-product-tour|home-pricing-section/);
-  assert.match(homePage, /₹2,999\/month for 5 active implementations/);
+  assert.match(homePage, /Start 60-Day Free Trial/);
   assert.doesNotMatch(homePage, /₹600 per active implementation/);
-  assert.match(homePage, /LIMITED TO 50 FOUNDING BUSINESSES/);
-  assert.match(homePage, /60 days of Relay, free - plus hands-on onboarding support/);
-  assert.match(homePage, /personali[sz]ed onboarding audit/);
-  assert.match(homePage, /No payment details or email required to sign up/);
-  assert.match(homePage, /class="founding-offer-link" href="\/founding50\.html">Read more/);
+  assert.match(homePage, /Founding 50 offer · 60 days free · no payment details required/);
   const foundingPage = readFileSync(path.join(publicDir, "founding50.html"), "utf8");
   const productHtml = readFileSync(path.join(publicDir, "product.html"), "utf8");
   const productScript = readFileSync(path.join(publicDir, "product.js"), "utf8");
@@ -154,18 +149,16 @@ test("solutions page maps onboarding friction to supported Relay workflows", () 
   const publicDir = path.join(__dirname, "..", "public");
   const solutionsPage = readFileSync(path.join(publicDir, "features-services.html"), "utf8");
 
-  assert.match(solutionsPage, /Turn scattered customer handoffs into a repeatable workflow/);
-  assert.match(solutionsPage, /FOR SAAS TEAMS OUTGROWING SPREADSHEETS/);
-  assert.match(solutionsPage, /private customer portal/i);
-  assert.match(solutionsPage, /Personal invitation links expire and can be revoked/i);
-  assert.match(solutionsPage, /replacing a shared implementation link invalidates its previous URL/i);
-  assert.match(solutionsPage, /Custom CSV\/XLSX uploads use a scoped delegate.*malware scanning/i);
+  assert.match(solutionsPage, /Keep every handoff moving toward go-live/);
+  assert.match(solutionsPage, /private portal/i);
+  assert.match(solutionsPage, /Customer contacts don’t need a Relay password/i);
+  assert.doesNotMatch(solutionsPage, /scoped delegate|malware scanning|validation schema/i);
   assert.doesNotMatch(solutionsPage, /information requests, questions, and files/i);
-  assert.match(solutionsPage, /Keep test outcomes and launch checks with the implementation; your team makes the go-live decision/i);
-  assert.match(solutionsPage, /Track customer-side WhatsApp Business API callbacks, Zoho setup, or Freshdesk webhooks/i);
-  assert.match(solutionsPage, /newly matching Closed Won deals.*one Relay implementation per deal/i);
-  assert.match(solutionsPage, /daily reminders for overdue tasks/i);
-  assert.doesNotMatch(solutionsPage, /data-component-lab|electrical component|Salesforce|Jira|Linear/);
+  assert.match(solutionsPage, /See Customer View/);
+  assert.match(solutionsPage, /Growth and Custom include HubSpot handoff and Slack alerts/);
+  assert.match(solutionsPage, /Custom workflows can add tailored delivery connections/);
+  assert.doesNotMatch(solutionsPage, /Suggested owners are based on open-task counts|workspace-admin approval/i);
+  assert.doesNotMatch(solutionsPage, /data-component-lab|electrical component/);
 });
 
 test("interactive workspace and estimators use concise demo and benchmark copy", () => {
@@ -181,10 +174,10 @@ test("interactive workspace and estimators use concise demo and benchmark copy",
   assert.match(productPage, /timing benchmark, not revenue lost or recovered/i);
   assert.doesNotMatch(productPage, /Fictional sample customer|Preview mode:|Sample preview only/);
   assert.match(pricingPage, /PLAN SUGGESTION/);
-  assert.match(pricingPage, /Spreadsheets \/ Notion.*Enterprise portals.*Relay Starter/s);
-  assert.match(pricingPage, /Private customer links; no Relay password for your customers/);
-  assert.match(pricingPage, /What does ₹2,999\/month include/);
-  assert.match(pricingPage, /Can Relay guarantee a delayed invoice gets paid sooner/);
+  assert.match(pricingPage, /Simple pricing for structured onboarding/);
+  assert.match(pricingPage, /Password-free private links for customer tasks and requests/);
+  assert.match(pricingPage, /₹2,999\/month/);
+  assert.doesNotMatch(pricingPage, /Can Relay guarantee a delayed invoice gets paid sooner|one delayed invoice can cost/i);
   assert.doesNotMatch(pricingPage, /hundreds of dollars per seat|5-week implementation|5-minute setup/i);
   assert.match(pricingPage, /Runs in your browser/);
   assert.doesNotMatch(pricingPage, /Possible fit|not a quote|does not save or send/i);
@@ -560,22 +553,24 @@ test("marketing pages expose the sample demo and disclose current product bounda
   assert.doesNotMatch(sitemapXml, /\.html<\/loc>/);
   assert.doesNotMatch(sitemapXml, /dashboard\.html|customer\.html|relay-owner-console\.html/);
   assert.match(homePage, /product\.html\?demo=workspace/);
-  assert.match(homePage, /Try the sample workspace/i);
+  assert.match(homePage, /Explore Sample Workspace/);
   assert.match(demoPage, /http-equiv="refresh" content="0; url=contact\.html"/);
   assert.match(demoPage, /href="product\.html\?demo=workspace">Try the sample workspace/);
   assert.doesNotMatch(demoPage, /data-inquiry-type="Demo request"|what would you like to see in your Relay demo/i);
-  assert.match(contactPage, /Book a Demo/);
+  assert.match(contactPage, /Book 15-Min Walkthrough/);
+  assert.match(contactPage, /Ask a Question/);
+  assert.match(contactPage, /data-inquiry-intent="Sales inquiry"/);
   assert.doesNotMatch([homePage, aboutPage, founderPage, solutionsPage, demoPage, pricingPage].join("\n"), /Book a Demo|Book a demo|data-inquiry-type="Demo request"/);
   assert.match(homePage, /B2B SaaS customer onboarding/i);
   assert.match(aboutPage, /B2B SaaS customer onboarding workspace/i);
-  assert.match(homePage, /zero-bloat, zero-login customer handoff tool/i);
-  assert.match(homePage, /Launch review/);
-  assert.match(homePage, /work queue ranks saved blockers, prerequisites, due dates, and launch targets/i);
-  assert.match(homePage, /workspace-admin approval before sending/i);
-  assert.match(homePage, /Explore the sample workspace/);
+  assert.match(homePage, /B2B SAAS CUSTOMER ONBOARDING/);
+  assert.match(homePage, /Launch readiness/);
+  assert.match(homePage, /Give each next step an owner/);
+  assert.match(homePage, /Explore Sample Workspace/);
+  assert.match(homePage, /data-review-state="pending"/);
   assert.doesNotMatch(homePage, /Signed 24 days ago|delay-estimator|nudge-writer|calm-range|relay-product-tour/);
   assert.doesNotMatch(homePage, /home-flow-layout|home-cta-actions|guided-demo-link/);
-  assert.match(aboutPage, /Relay Automation was founded by Mohamed Shajith/);
+  assert.match(aboutPage, /Built by Mohamed Shajith, founder of Relay Automation/);
   assert.match(founderPage, /Mohamed Shajith/);
   assert.match(founderPage, /Founder of Relay Automation/);
   assert.match(founderPage, /B2B SaaS customer onboarding workspace/i);
@@ -607,7 +602,7 @@ test("marketing pages expose the sample demo and disclose current product bounda
     assert.equal(existsSync(path.join(publicDir, "assets", obsolete)), false);
   }
   assert.doesNotMatch(homePage, /href="founder\.html"|class="founder-grid"|design partner/i);
-  assert.match(aboutPage, /href="\/founder"/);
+  assert.doesNotMatch(aboutPage, /href="\/founder"/);
   assert.doesNotMatch([aboutPage, founderPage, homePage].join("\n"), /linkedin\.com\/in\/mohamed-shajith-relay|LinkedIn profile/i);
   assert.match(founderPage, /Mohamed Shajith/);
   assert.ok(existsSync(path.join(publicDir, "assets", "relay-home-overview.mp4")));
@@ -617,49 +612,57 @@ test("marketing pages expose the sample demo and disclose current product bounda
   for (const illustration of ["readiness", "ownership", "customer", "process"]) {
     assert.ok(existsSync(path.join(publicDir, "assets", `relay-home-${illustration}.svg`)));
   }
-  assert.match(homePage, /₹2,999\/month for 5 active implementations/);
+  assert.match(homePage, /Start 60-Day Free Trial/);
   assert.doesNotMatch(homePage, /home-plan-(?:grid|card)|See plans from/);
   assert.match(homePage, /href="pricing\.html">Pricing<\/a>/);
-  assert.match(homePage, /href="features-services\.html">Our Solutions<\/a>/);
+  assert.match(homePage, /href="\/solutions">Solutions<\/a>/);
   assert.match(readFileSync(path.join(publicDir, "relay-motion.js"), "utf8"), /"\.home-path-step"/);
   assert.doesNotMatch(homePage, /Built for B2B SaaS implementation teams and the customers they guide from kickoff to launch/);
   assert.match(demoPage, /Taking you to the Contact page/);
-  assert.match(solutionsPage, /newly matching Closed Won deals.*one Relay implementation per deal/i);
-  assert.match(solutionsPage, /Personal invitation links expire and can be revoked/i);
-  assert.match(solutionsPage, /suggest a template from exact customer history or workspace usage/i);
-  assert.match(solutionsPage, /work queue ranks recorded blockers, prerequisites, due dates, and launch targets/i);
-  assert.match(solutionsPage, /wait for workspace-admin approval before delivery/i);
+  assert.match(solutionsPage, /See Customer View/);
+  assert.match(solutionsPage, /data-solutions-view-select="customer"/);
+  assert.doesNotMatch(solutionsPage, /matching Closed Won deal/i);
+  assert.doesNotMatch(solutionsPage, /scoped delegate|malware scanning|validation schema/i);
+  assert.match(solutionsPage, /See blockers, prerequisites, due dates, and launch targets together in the work queue/i);
+  assert.doesNotMatch(solutionsPage, /Suggested owners are based on open-task counts|workspace-admin approval/i);
   assert.doesNotMatch([aboutPage, solutionsPage].join("\n"), /Salesforce|Microsoft Teams|Jira|Linear|Asana/i);
-  assert.match(pricingPage, /Salesforce SKU-to-template handoff<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
-  assert.match(pricingPage, /Jira Cloud and Linear engineering issue sync<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
+  assert.match(pricingPage, /Salesforce SKU-to-template handoff<\/th><td>Not included<\/td><td>Not included<\/td><td>Included/);
+  assert.match(pricingPage, /Jira Cloud and Linear engineering issue sync<\/th><td>Not included<\/td><td>Not included<\/td><td>Included/);
   assert.match([homePage, solutionsPage].join("\n"), /portfolio health/i);
   assert.match([homePage, solutionsPage].join("\n"), /CSV/i);
-  assert.match([homePage, solutionsPage].join("\n"), /daily reminders/i);
-  assert.match(solutionsPage, /private customer portal/i);
+  assert.match([homePage, solutionsPage].join("\n"), /launch checks/i);
+  assert.match(solutionsPage, /private portal/i);
   assert.match(pricingPage, /Validated CSV\/XLSX task uploads/);
   assert.doesNotMatch(pricingPage, /PDF, PNG, or JPG files/i);
   assert.doesNotMatch(pricingPage, /after (?:provider|email|scanner) setup|requires? provider setup|scheduled processing setup/i);
-  assert.doesNotMatch(pricingPage, /<details\b|<summary\b/);
-  assert.match(aboutPage, /Better handoffs for customer onboarding/i);
+  assert.match(pricingPage, /<details class="plan-specs">/);
+  assert.match(aboutPage, /work between kickoff and go-live/i);
   assert.match(pricingPage, /₹2,999/);
   assert.match(pricingPage, /₹3,999/);
   assert.match(pricingPage, /5 active implementations/);
   assert.match(pricingPage, /template revision history and restore/i);
   assert.match(pricingPage, /Evidence-based work queue and internal operations report/);
   assert.match(pricingPage, /Launch-readiness evidence review/);
-  assert.match(pricingPage, /Financial review insights and directional budget forecasts<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
-  assert.match(pricingPage, /logged activity in at least two distinct weeks/i);
-  assert.match(aboutPage, /Review before an action leaves the workspace/i);
-  assert.match(pricingPage, /before applicable taxes/i);
+  assert.match(pricingPage, /Financial review insights and directional budget forecasts<\/th><td>Not included<\/td><td>Not included<\/td><td>Included/);
+  assert.match(aboutPage, /Keep people in control/i);
+  assert.match(pricingPage, /Start 60-Day Trial/);
+  assert.doesNotMatch(pricingPage, /before applicable taxes|GST-compliant invoice|cancel anytime/i);
   assert.match(pricingPage, /class="plan-grid"/);
   assert.match(pricingPage, /class="plan-comparison"/);
   assert.match(pricingPage, /id="plans"/);
-  assert.match(pricingPage, /HubSpot handoff and Slack alerts<\/th><td>—<\/td><td>Included\*<\/td><td>Included\*/);
-  assert.match(pricingPage, /Validated CSV\/XLSX task uploads<\/th><td>—<\/td><td>—<\/td><td>Included\*/);
-  assert.match(pricingPage, /configured provider accounts and credentials, and scheduled processing/i);
-  assert.match(pricingPage, /limited to scoped delegates on customer-visible tasks with a validation schema and configured malware scanning/i);
-  assert.match(pricingPage, /does not generate invoices or process payments/i);
+  assert.match(pricingPage, /HubSpot handoff and Slack alerts<\/th><td>Not included<\/td><td>Included<\/td><td>Included/);
+  assert.match(pricingPage, /Validated CSV\/XLSX task uploads<\/th><td>Not included<\/td><td>Not included<\/td><td>Included/);
+  assert.match(pricingPage, /Expand full technical specs/);
+  assert.match(pricingPage, /<details class="plan-specs">/);
+  assert.match(pricingPage, /Request Custom Scope/);
+  assert.doesNotMatch(pricingPage, /Included\*/);
+  assert.doesNotMatch(pricingPage, /does not generate invoices or process payments/i);
   assert.match(readFileSync(path.join(publicDir, "relay-motion.js"), "utf8"), /\.plan-card/);
+  const overviewTable = pricingPage.match(/<table class="plan-comparison plan-overview">([\s\S]*?)<\/table>/)?.[1];
+  assert.ok(overviewTable);
+  assert.equal((overviewTable.match(/<tr\b/g) || []).length, 7);
+  assert.doesNotMatch([homePage, solutionsPage, aboutPage, contactPage].join("\n"), /home-path-number|solution-usecase-number|solutions-capability-mark|faq-marker/);
+  assert.doesNotMatch([homePage, solutionsPage, aboutPage, contactPage].join("\n"), /Owner suggestions are based on open-task counts|Owner suggestions compare open-task counts only/i);
 });
 
 test("public marketing pages expose canonical SEO metadata and factual GEO content", () => {
@@ -668,7 +671,7 @@ test("public marketing pages expose canonical SEO metadata and factual GEO conte
     ["/", "index.html"],
     ["/about", "about.html"],
     ["/founder", "founder.html"],
-    ["/features-services", "features-services.html"],
+    ["/solutions", "features-services.html"],
     ["/pricing", "pricing.html"],
     ["/contact", "contact.html"],
     ["/privacy", "privacy.html"],
@@ -708,7 +711,7 @@ test("public marketing pages expose canonical SEO metadata and factual GEO conte
   assert.match(homeSchema[1], /Mohamed Shajith/);
   assert.doesNotMatch(homeSchema[1], /linkedin\.com\/in\/mohamed-shajith-relay|sameAs/i);
   assert.match(homeSchema[1], /"jobTitle": "Founder of Relay Automation"/);
-  assert.match(homeSchema[1], /Relay is a zero-bloat customer handoff tool for lean SaaS teams/);
+  assert.match(homeSchema[1], /Relay helps B2B SaaS implementation teams coordinate onboarding workflows/);
   assert.match(homeSchema[1], /"name": "Relay Automation"/);
   assert.match(homeSchema[1], /"name": "Relay"/);
 
@@ -729,30 +732,31 @@ test("public marketing pages expose canonical SEO metadata and factual GEO conte
   assert.ok(faqSchema, "contact page FAQ JSON-LD");
   const faq = JSON.parse(faqSchema[1]);
   assert.equal(faq["@type"], "FAQPage");
-  assert.equal(faq.mainEntity.length, 5);
+  assert.equal(faq.mainEntity.length, 3);
   assert.deepEqual(faq.mainEntity.map(({ name }) => name), [
-    "What does Relay help onboarding teams organize?",
-    "How do customer contacts collaborate in Relay?",
-    "Can Relay help coordinate GST, KYC, and webhook setup?",
-    "How does Relay support launch readiness?",
-    "What should I share when I contact Relay?"
+    "What does Relay help teams organize?",
+    "Do customer contacts need a Relay account?",
+    "What happens at the end of the Founding 50 trial?"
   ]);
   assert.doesNotMatch(faqSchema[1], /₹|2,999|3,999/);
-  assert.match(faq.mainEntity[1].acceptedAnswer.text, /Custom CSV\/XLSX uploads are limited to scoped delegates.*configured malware scanning; arbitrary attachments are not accepted/i);
+  assert.match(faq.mainEntity[1].acceptedAnswer.text, /without creating a Relay password/i);
   for (const { name, acceptedAnswer } of faq.mainEntity) {
     assert.ok(contactPage.includes(`<span>${name}</span>`), `visible FAQ question: ${name}`);
     assert.ok(contactPage.includes(acceptedAnswer.text), `visible FAQ answer: ${name}`);
   }
   assert.match(contactPage, /class="faq-item faq-priority"/);
-  assert.match(contactPage, /href="features-services\.html">Explore Relay solutions/);
-  assert.match(contactPage, /href="product\.html\?demo=workspace">Try the sample workspace/);
+  assert.match(contactPage, /data-inquiry-intent="Sales inquiry"/);
+  assert.match(contactPage, /data-inquiry-intent="Contact inquiry"/);
+  assert.match(contactPage, /id="contact-form-panel" hidden/);
+  assert.match(contactPage, /name="email" type="email"[^>]*required/);
+  assert.doesNotMatch(contactPage, /name="phone"|Book a Demo|1 business day/);
   assert.match(contactPage, /aria-current="page"/);
 
   const pricingPage = readFileSync(path.join(publicDir, "pricing.html"), "utf8");
   assert.match(pricingPage, /₹2,999/);
   assert.match(pricingPage, /₹3,999/);
   assert.match(pricingPage, /class="plan-comparison"/);
-  assert.doesNotMatch(pricingPage, /<details\b|<summary\b/);
+  assert.match(pricingPage, /<details class="plan-specs">/);
 
   const robots = readFileSync(path.join(publicDir, "robots.txt"), "utf8");
   assert.match(robots, /User-agent: \*/);
@@ -1005,8 +1009,8 @@ test("public pages describe only verified product capabilities", () => {
   const publicCopy = [home, about, solutions, pricing].join("\n");
 
   for (const supported of [
-    "Process maps", "Personal invitation links expire and can be revoked", "HubSpot", "email notifications",
-    "SOW tracking", "team capacity", "invoice status", "Task delegation"
+    "process maps", "private portal", "HubSpot", "email notifications",
+    "SOW tracking", "team capacity", "Task delegation"
   ]) {
     assert.match(publicCopy, new RegExp(supported, "i"));
   }
@@ -1016,8 +1020,7 @@ test("public pages describe only verified product capabilities", () => {
 test("About explains Relay's purpose and founder without an electrical lesson", () => {
   const aboutPage = readFileSync(path.join(__dirname, "..", "public", "about.html"), "utf8");
   assert.match(aboutPage, /B2B SaaS customer onboarding workspace/i);
-  assert.match(aboutPage, /Relay Automation was founded by Mohamed Shajith/);
-  assert.match(aboutPage, /href="\/founder">Read the founder profile/);
+  assert.match(aboutPage, /Built by Mohamed Shajith, founder of Relay Automation/);
   assert.doesNotMatch(aboutPage, /relay-electrical-pages\.css|relay-physics-demo|Energize the coil|CONTROL CIRCUIT/i);
 });
 
@@ -1028,11 +1031,9 @@ test("Contact FAQ answers practical product questions and matches structured dat
   const faq = JSON.parse(faqSchema[1]);
   assert.equal(faq["@type"], "FAQPage");
   assert.deepEqual(faq.mainEntity.map(({ name }) => name), [
-    "What does Relay help onboarding teams organize?",
-    "How do customer contacts collaborate in Relay?",
-    "Can Relay help coordinate GST, KYC, and webhook setup?",
-    "How does Relay support launch readiness?",
-    "What should I share when I contact Relay?"
+    "What does Relay help teams organize?",
+    "Do customer contacts need a Relay account?",
+    "What happens at the end of the Founding 50 trial?"
   ]);
   assert.doesNotMatch(faqSchema[1], /₹|2,999|3,999/);
   for (const { name, acceptedAnswer } of faq.mainEntity) {

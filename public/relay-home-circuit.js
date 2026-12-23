@@ -2,98 +2,105 @@
 
 (() => {
   const preview = document.querySelector("[data-circuit-preview]");
-  if (!preview) return;
+  if (preview) {
+    const tabs = [...preview.querySelectorAll('[role="tab"]')];
+    const panels = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls")));
+    const reviewState = preview.querySelector("[data-review-state-label]");
+    const reviewPill = preview.querySelector("[data-review-pill]");
+    const reviewButton = preview.querySelector("[data-advance-review]");
+    const states = ["Pending", "Reviewed", "Approved"];
+    let activeTab = 0;
+    let activeReviewState = 0;
 
-  const contacts = [...preview.querySelectorAll("[data-circuit-contact]")];
-  const routeOptions = [...preview.querySelectorAll('input[name="circuit-route"]')];
-  const state = { kyc: false, whatsapp: true, uat: false };
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const routeDetail = preview.querySelector("[data-circuit-route-detail]");
-  const gateState = preview.querySelector("[data-circuit-gate-state]");
-  const output = preview.querySelector("[data-circuit-output]");
-  const summary = preview.querySelector("[data-circuit-summary]");
-  const wires = [...preview.querySelectorAll("[data-circuit-wire]")];
-  let pulseTimer;
-
-  function selectedRoute() {
-    return routeOptions.find((option) => option.checked)?.value || "standard";
-  }
-
-  function syncCircuit({ pulse = false } = {}) {
-    const enterprise = selectedRoute() === "enterprise";
-    const requiredContacts = enterprise ? ["kyc", "whatsapp", "uat"] : ["kyc", "whatsapp"];
-    const openContacts = requiredContacts.filter((name) => !state[name]);
-    const circuitClosed = openContacts.length === 0;
-
-    contacts.forEach((contact) => {
-      const name = contact.dataset.circuitContact;
-      const bypassed = name === "uat" && !enterprise;
-      const pressed = !bypassed && state[name];
-      contact.disabled = bypassed;
-      contact.setAttribute("aria-pressed", String(pressed));
-      contact.classList.toggle("is-bypassed", bypassed);
-      contact.classList.toggle("is-closed", pressed);
-      contact.classList.toggle("is-open", !bypassed && !pressed);
-      const label = contact.querySelector("[data-contact-state]");
-      if (label) label.textContent = bypassed ? "Bypassed" : pressed ? "Closed" : "Open";
-    });
-
-    preview.dataset.circuitState = circuitClosed ? "ready" : "open";
-    wires.forEach((wire, index) => {
-      wire.classList.toggle("is-live", index === 0 || circuitClosed);
-      wire.classList.toggle("is-open", index > 0 && !circuitClosed);
-    });
-    routeDetail.textContent = enterprise
-      ? "Enterprise merchant · GSTIN + callback + UAT"
-      : "Merchant setup · GSTIN + callback";
-    gateState.textContent = `${requiredContacts.length} required contact${requiredContacts.length === 1 ? "" : "s"}`;
-    summary.textContent = circuitClosed
-      ? "CLOSED · READY FOR TEAM REVIEW"
-      : `OPEN · ${openContacts.map((name) => ({
-        kyc: "GST + KYC CHECK",
-        whatsapp: "WHATSAPP CALLBACK",
-        uat: "UAT SIGN-OFF"
-      })[name]).join(" + ")} NEEDED`;
-    output.textContent = circuitClosed
-      ? "Closed circuit · ready for team review."
-      : `Open circuit · complete ${openContacts.map((name) => ({
-        kyc: "GSTIN and KYC verification",
-        whatsapp: "the WhatsApp Business callback",
-        uat: "sandbox UAT sign-off"
-      })[name]).join(" and ")}.`;
-
-    if (!circuitClosed) {
-      window.clearTimeout(pulseTimer);
-      preview.classList.remove("is-pulsing");
-    } else if (pulse && !reducedMotion) {
-      window.clearTimeout(pulseTimer);
-      preview.classList.remove("is-pulsing");
-      window.requestAnimationFrame(() => preview.classList.add("is-pulsing"));
-      pulseTimer = window.setTimeout(() => preview.classList.remove("is-pulsing"), 1500);
+    function selectTab(index, { focus = false } = {}) {
+      activeTab = index;
+      tabs.forEach((tab, tabIndex) => {
+        const selected = tabIndex === index;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        panels[tabIndex].hidden = !selected;
+      });
+      if (focus) tabs[index].focus();
     }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => selectTab(index));
+      tab.addEventListener("keydown", (event) => {
+        let nextIndex;
+        if (event.key === "ArrowRight") nextIndex = (activeTab + 1) % tabs.length;
+        if (event.key === "ArrowLeft") nextIndex = (activeTab - 1 + tabs.length) % tabs.length;
+        if (event.key === "Home") nextIndex = 0;
+        if (event.key === "End") nextIndex = tabs.length - 1;
+        if (nextIndex === undefined) return;
+        event.preventDefault();
+        selectTab(nextIndex, { focus: true });
+      });
+    });
+
+    reviewButton?.addEventListener("click", () => {
+      if (activeReviewState >= states.length - 1) return;
+      activeReviewState += 1;
+      const state = states[activeReviewState];
+      preview.dataset.reviewState = state.toLowerCase();
+      reviewState.textContent = state;
+      reviewPill.textContent = state === "Approved" ? state : `${state} review`;
+      reviewButton.textContent = state === "Reviewed" ? "Approve review" : "Approved";
+      reviewButton.disabled = state === "Approved";
+    });
   }
 
-  contacts.forEach((contact) => {
-    contact.addEventListener("click", () => {
-      const name = contact.dataset.circuitContact;
-      if (contact.disabled || !Object.hasOwn(state, name)) return;
-      const closing = !state[name];
-      state[name] = closing;
-      syncCircuit({ pulse: closing });
+  const flowTabs = [...document.querySelectorAll("[data-flow-step]")];
+  if (!flowTabs.length) return;
+
+  const flowPanel = document.getElementById("home-flow-panel");
+  const flowTitle = flowPanel.querySelector("[data-flow-title]");
+  const flowDescription = flowPanel.querySelector("[data-flow-description]");
+  const flowCopy = {
+    kickoff: {
+      title: "Start with a plan everyone can follow.",
+      description: "Set the milestones, owners, and prerequisites for the customer’s first steps."
+    },
+    handoff: {
+      title: "Bring the right people into the work.",
+      description: "Give teammates and customer contacts a clear next action and a shared place to track it."
+    },
+    readiness: {
+      title: "See what still needs attention.",
+      description: "Keep open requests, risks, and required checks visible as the implementation moves forward."
+    },
+    golive: {
+      title: "Review the path to launch.",
+      description: "Bring progress and readiness evidence together for your team’s go-live review."
+    }
+  };
+  let activeFlowTab = 0;
+
+  function selectFlowTab(index, { focus = false } = {}) {
+    activeFlowTab = index;
+    const tab = flowTabs[index];
+    flowTabs.forEach((item, tabIndex) => {
+      const selected = tabIndex === index;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+    });
+    flowPanel.setAttribute("aria-labelledby", tab.id);
+    flowTitle.textContent = flowCopy[tab.dataset.flowStep].title;
+    flowDescription.textContent = flowCopy[tab.dataset.flowStep].description;
+    flowPanel.dataset.activeStep = tab.dataset.flowStep;
+    if (focus) tab.focus();
+  }
+
+  flowTabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => selectFlowTab(index));
+    tab.addEventListener("keydown", (event) => {
+      let nextIndex;
+      if (event.key === "ArrowRight") nextIndex = (activeFlowTab + 1) % flowTabs.length;
+      if (event.key === "ArrowLeft") nextIndex = (activeFlowTab - 1 + flowTabs.length) % flowTabs.length;
+      if (event.key === "Home") nextIndex = 0;
+      if (event.key === "End") nextIndex = flowTabs.length - 1;
+      if (nextIndex === undefined) return;
+      event.preventDefault();
+      selectFlowTab(nextIndex, { focus: true });
     });
   });
-
-  routeOptions.forEach((option) => option.addEventListener("change", () => syncCircuit({ pulse: true })));
-  preview.querySelector("[data-circuit-reset]")?.addEventListener("click", () => {
-    state.kyc = false;
-    state.whatsapp = true;
-    state.uat = false;
-    routeOptions.forEach((option) => {
-      option.checked = option.value === "standard";
-    });
-    preview.classList.remove("is-pulsing");
-    syncCircuit();
-  });
-
-  syncCircuit();
 })();

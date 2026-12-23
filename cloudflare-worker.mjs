@@ -121,7 +121,16 @@ async function getBackendHandler(env) {
 
 export default {
   async fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
+    const requestUrl = new URL(request.url);
+    const { pathname } = requestUrl;
+    if (pathname === "/features-services" || pathname === "/features-services.html") {
+      requestUrl.pathname = "/solutions";
+      return Response.redirect(requestUrl, 301);
+    }
+    if (pathname === "/solutions") {
+      requestUrl.pathname = "/features-services.html";
+      return env.ASSETS.fetch(new Request(requestUrl, request));
+    }
     if (!isBackendPath(pathname)) {
       return env.ASSETS.fetch(request);
     }

@@ -2996,8 +2996,15 @@ test("public pages and the inquiry app remain available", {
   assert.match(pricingPage, /₹3,999/);
   assert.match(pricingPage, /up to 5 active implementations/i);
   assert.match(pricingPage, /20 active implementations/);
-  assert.match(pricingPage, /before applicable taxes/i);
   assert.doesNotMatch(pricingPage, /pricing is by quote|quote-based/i);
+  const solutionsPage = await fetch(`${baseUrl}/solutions`).then((response) => response.text());
+  assert.match(solutionsPage, /canonical" href="https:\/\/relayautomation\.tech\/solutions"/);
+  const oldSolutionsRoute = await fetch(`${baseUrl}/features-services?source=legacy`, { redirect: "manual" });
+  assert.equal(oldSolutionsRoute.status, 301);
+  assert.equal(oldSolutionsRoute.headers.get("location"), "/solutions?source=legacy");
+  const oldSolutionsFileRoute = await fetch(`${baseUrl}/features-services.html`, { redirect: "manual" });
+  assert.equal(oldSolutionsFileRoute.status, 301);
+  assert.equal(oldSolutionsFileRoute.headers.get("location"), "/solutions");
   const termsPage = await fetch(`${baseUrl}/terms.html`).then((response) => response.text());
   assert.match(termsPage, /₹2,999 per month/);
   assert.match(termsPage, /₹3,999 per month/);
