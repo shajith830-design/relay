@@ -51,15 +51,28 @@
   const accountSelect = document.getElementById("account-select");
 
   async function api(url, options={}) {
-    const response = await fetch(url, {
-      ...options,
-      credentials:"same-origin",
-      headers:{Accept:"application/json",...(options.body?{"Content-Type":"application/json"}:{}),...options.headers},
-      body:options.body===undefined?undefined:JSON.stringify(options.body)
-    });
-    const data = await response.json().catch(()=>({}));
-    if (!response.ok) throw new Error(data.error || "Request failed.");
-    return data;
+    let lastError;
+    for(let attempt=0;attempt<3;attempt++){
+      try {
+        const response = await fetch(url, {
+          ...options,
+          credentials:"same-origin",
+          headers:{Accept:"application/json",...(options.body?{"Content-Type":"application/json"}:{}),...options.headers},
+          body:options.body===undefined?undefined:JSON.stringify(options.body)
+        });
+        const data = await response.json().catch(()=>({}));
+        if ([502,503,504].includes(response.status) && attempt<2) {
+          await new Promise(resolve=>setTimeout(resolve,350*(attempt+1)));
+          continue;
+        }
+        if (!response.ok) throw new Error(data.error || "Request failed.");
+        return data;
+      } catch(error) {
+        lastError=error;
+        if(attempt<2) await new Promise(resolve=>setTimeout(resolve,350*(attempt+1)));
+      }
+    }
+    throw lastError || new Error("Relay backend is temporarily unavailable.");
   }
   function gap(use) {
     const level=capabilityMap[use]||"Unsupported";
