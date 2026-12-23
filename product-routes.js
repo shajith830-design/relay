@@ -3547,6 +3547,20 @@ function installProductRoutes(app, db, isProduction) {
     return res.status(201).json({ ticket });
   });
 
+  app.patch("/api/pilot-onboarding/accounts/:ownerToken/tickets/:ticketId", sameOrigin, async (req, res) => {
+    const status = ["Open", "In Progress", "Resolved", "Closed"].includes(req.body.status) ? req.body.status : null;
+    if (!status) return sendError(res, 400, "Invalid ticket status.");
+    const ticket = await database.prepare(`
+      UPDATE pilot_onboarding_tickets
+      SET status=$3
+      WHERE id=$1
+        AND account_id=(SELECT id FROM pilot_onboarding_accounts WHERE owner_token=$2)
+      RETURNING *
+    `).get(req.params.ticketId, req.params.ownerToken, status);
+    if (!ticket) return sendError(res, 404, "Ticket not found.");
+    return res.json({ ticket });
+  });
+
   app.get("/api/product/help-chat", requireSession, async (req, res) => {
     const messages = await (database.prepare(`
       SELECT id, role, content, created_at

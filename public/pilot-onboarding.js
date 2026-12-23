@@ -79,15 +79,20 @@
     return `<span class="gap ${level.toLowerCase()}">${escape(use)} · ${escape(level)}</span>`;
   }
   function flags(){return (account?.use_cases||[]).filter(use=>capabilityMap[use]!=="Native");}
-  function setStatus(message){const el=document.getElementById("pilot-save-status");if(el)el.textContent=message;}
+  function setStatus(message){const el=document.getElementById("pilot-save-status");if(el)el.textContent=message;setSyncStatus(message);}
+  function setSyncStatus(message){
+    const el=document.getElementById("pilot-sync-status");
+    if(el)el.textContent=message;
+  }
 
   async function loadOwner() {
     if (!ownerToken) { renderCreate(); return; }
     try {
+      setSyncStatus("Loading…");
       const data=await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}`);
       account=data.account; tasks=(data.tasks||[]).map(normalizeTask); tickets=data.tickets||[];
-      refreshAccountSelect(); render();
-    } catch { localStorage.removeItem(ownerStorageKey); ownerToken=""; renderCreate(); }
+      refreshAccountSelect(); render(); setSyncStatus("Saved");
+    } catch { setSyncStatus("Could not load saved workspace"); localStorage.removeItem(ownerStorageKey); ownerToken=""; renderCreate(); }
   }
 
   function normalizeTask(task) {
@@ -237,7 +242,7 @@
   function taskCard(task,cs,customer=false){
     const guide=task.guide||[];
     const video=/^https?:\/\//i.test(task.videoUrl||"")?task.videoUrl:"";
-    return `<article class="task-card"><h3>${escape(task.title)}</h3><div class="task-meta"><span>Owner: ${escape(task.owner)}</span><span>Target: ${escape(task.targetDate)}</span><span>Status: ${escape(task.status)}</span></div><p><strong>Expected outcome:</strong> ${escape(task.outcome)}</p>    ${guide.length?`<div class="guide"><strong>Micro-guide</strong>${task.screenshot?`<p><strong>Screenshot:</strong> ${/^data:image\//.test(task.screenshot)?`<img src="${escape(task.screenshot)}" alt="Task screenshot" style="max-width:100%;height:auto">`:escape(task.screenshot)}</p>`:""}${video?`<p><strong>Video:</strong> <a href="${escape(video)}" target="_blank" rel="noopener noreferrer">Open guide video</a></p>`:""}<ol>${guide.map((step,i)=>`<li>${escape(step)} <button class="text-button" type="button" data-help-task="${task.id}" data-help-step="${i+1}">Get help</button></li>`).join("")}</ol></div>`:""}${cs?`<label>Status<select data-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select></label>`:""}${customer&&task.owner==="Customer"?`<label>Status<select data-customer-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select></label>`:""}</article>`;
+    return `<article class="task-card"><h3>${escape(task.title)}</h3><div class="task-meta"><span>Owner: ${escape(task.owner)}</span><span>Target: ${escape(task.targetDate)}</span><span>Status: ${escape(task.status)}</span></div><p><strong>Expected outcome:</strong> ${escape(task.outcome)}</p>    ${guide.length?`<div class="guide"><strong>Micro-guide</strong>${task.screenshot?`<p><strong>Screenshot:</strong> ${/^data:image\//.test(task.screenshot)?`<img src="${escape(task.screenshot)}" alt="Task screenshot" style="max-width:100%;height:auto">`:escape(task.screenshot)}</p>`:""}${video?`<p><strong>Video:</strong> <a href="${escape(video)}" target="_blank" rel="noopener noreferrer">Open guide video</a></p>`:""}<ol>${guide.map((step,i)=>`<li>${escape(step)} <button class="text-button" type="button" data-help-task="${task.id}" data-help-step="${i+1}">Get help</button></li>`).join("")}</ol></div>`:""}${cs?`<label>CS status<select data-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select><small>CS can update all tasks; customer-owned completion is shown separately.</small></label>`:""}${customer&&task.owner==="Customer"?`<label>Customer status<select data-customer-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select></label>`:""}${customer&&task.owner==="CS Rep"?`<p class="muted">CS-owned task. Customers can use help but cannot change CS status.</p>`:""}</article>`;
   }
 
   function renderTasks(){
@@ -299,13 +304,19 @@
   function renderSupport(){
     const ticketList=tickets.map(ticket=>{
       const task=tasks.find(t=>String(t.id)===String(ticket.task_id));
-      return `<article class="support-ticket"><strong>${escape(ticket.status||"Open")}</strong><p>${escape(ticket.message)}</p><small>${task?escape(task.title):"General support"}${ticket.guide_step?` · guide step ${escape(ticket.guide_step)}`:""}</small></article>`;
+      return `<article class="support-ticket"><strong>${escape(ticket.status||"Open")}</strong><p>${escape(ticket.message)}</p><small>${task?escape(task.title):"General support"}${ticket.guide_step?` · guide step ${escape(ticket.guide_step)}`:""}</small><label>Status<select data-ticket-status="${ticket.id}"><option ${ticket.status==="Open"?"selected":""}>Open</option><option ${ticket.status==="In Progress"?"selected":""}>In Progress</option><option ${ticket.status==="Resolved"?"selected":""}>Resolved</option><option ${ticket.status==="Closed"?"selected":""}>Closed</option></select></label></article>`;
     }).join("")||"<p>No support tickets yet.</p>";
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">SUPPORT AGENT VIEW</p><h2>${escape(account.name)} context</h2></div></div><div class="pilot-grid">
       <aside class="context-passport"><div><strong>Shared customer context</strong><p>Do not ask the customer to restate this information unless it has changed.</p></div><dl><dt>Main pain</dt><dd>${escape(account.primary_pain||"Not recorded")}</dd><dt>Problems</dt><dd>${escape(account.onboarding_problems||"Not recorded")}</dd><dt>Outcomes</dt><dd>${escape(account.outcomes||"Not recorded")}</dd></dl></aside>
       <section class="pilot-panel"><h3>Sales handoff</h3><p>${escape(account.primary_pain)}</p><p><strong>Problems:</strong> ${escape(account.onboarding_problems)}</p><p><strong>Outcomes:</strong> ${escape(account.outcomes)}</p></section>
       <section class="pilot-panel"><h3>Activation</h3><p>Tech-savviness: ${escape(account.tech_savviness)}</p><p>Gap flags: ${flags().length}</p><p>Tickets: ${tickets.length}</p></section>
       <section class="pilot-panel full"><h3>Support inbox</h3>${ticketList}</section></div>`;
+    document.querySelectorAll("[data-ticket-status]").forEach(select=>select.addEventListener("change",()=>updateTicketStatus(select.dataset.ticketStatus,select.value)));
+  }
+
+  async function updateTicketStatus(ticketId,status){
+    await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tickets/${encodeURIComponent(ticketId)}`,{method:"PATCH",body:{status}});
+    await loadOwner();
   }
 
   function openSupport(taskId,step){
@@ -331,6 +342,18 @@
 
   document.querySelectorAll("[data-role]").forEach(b=>b.addEventListener("click",()=>{role=b.dataset.role;render();}));
   document.getElementById("new-account-button").addEventListener("click",renderCreate);
+  document.getElementById("export-owner-button").addEventListener("click",async()=>{
+    if(!ownerToken){setSyncStatus("Create or restore a workspace first.");return;}
+    try{await navigator.clipboard.writeText(ownerToken);setSyncStatus("Owner access copied.");}
+    catch{setSyncStatus(ownerToken);}
+  });
+  document.getElementById("restore-owner-button").addEventListener("click",async()=>{
+    const token=window.prompt("Paste your owner access token:");
+    if(!token)return;
+    ownerToken=token.trim();
+    localStorage.setItem(ownerStorageKey,ownerToken);
+    await loadOwner();
+  });
   document.getElementById("feedback-button").addEventListener("click",()=>document.getElementById("feedback-dialog").showModal());
   document.getElementById("feedback-save").addEventListener("click",event=>{
     event.preventDefault();
