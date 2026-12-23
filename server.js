@@ -82,6 +82,7 @@ app.use("/api/product/customer", (req, res, next) => {
     : express.json({ limit: "128kb" });
   return parser(req, res, next);
 });
+app.use("/admin/pilots", express.json({ limit: "192kb" }));
 app.use(express.json({ limit: "64kb" }));
 app.use(express.urlencoded({ extended: false, limit: "16kb" }));
 app.get("/product", (req, res) => {
@@ -127,7 +128,7 @@ async function sendInquiryNotification(inquiry) {
             to: [notificationEmail],
             ...(inquiry.email ? { reply_to: inquiry.email } : {}),
             subject: "New Relay contact or demo inquiry",
-            text: `A new ${inquiry.inquiry_type.toLowerCase()} was submitted through the Relay website.\n\nName: ${inquiry.name}\nCompany: ${inquiry.company || "Not provided"}\nWork email: ${inquiry.email || "Not provided"}\nPhone: ${inquiry.phone}\n\nMessage:\n${inquiry.message}\n\nInquiry ID: ${inquiry.id}`
+            text: `A new ${inquiry.inquiry_type.toLowerCase()} was submitted through the Relay website.\n\nName: ${inquiry.name}\nCompany: ${inquiry.company || "Not provided"}\nWork email: ${inquiry.email || "Not provided"}${inquiry.phone ? `\nPhone: ${inquiry.phone}` : ""}\n\nMessage:\n${inquiry.message}\n\nInquiry ID: ${inquiry.id}`
           }),
           signal: AbortSignal.timeout(10000)
         });
@@ -165,7 +166,7 @@ async function sendInquiryNotification(inquiry) {
     `👤 *Name:* ${inquiry.name}\n` +
     `🏢 *Company:* ${inquiry.company || "Not provided"}\n` +
     `✉️ *Email:* ${inquiry.email || "Not provided"}\n` +
-    `📞 *Phone:* ${inquiry.phone}\n` +
+    `${inquiry.phone ? `📞 *Phone:* ${inquiry.phone}\n` : ""}` +
     `💬 *Message:* ${inquiry.message}`;
 
   if (botToken && chatId) notifications.push((async () => {
@@ -219,6 +220,7 @@ function allowInquirySubmissionCors(_req, res, next) {
 }
 
 const inquirySubmissionAttempts = new Map();
+const pilotFeedbackAttempts = new Map();
 function rateLimitInquirySubmission(req, res, next) {
   const now = Date.now();
   for (const [ip, bucket] of inquirySubmissionAttempts) {
@@ -234,6 +236,180 @@ function rateLimitInquirySubmission(req, res, next) {
   return next();
 }
 
+function requiredPilotText(value, maxLength) {
+  return typeof value === "string" && value.length <= maxLength && value.trim().length > 0
+    ? value.trim()
+    : "";
+}
+
+function pilotRequestBody(req) {
+  const body = req.body;
+  return body && typeof body === "object" && !Array.isArray(body) ? body : {};
+}
+
+function pilotSlug(title) {
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+  return `${base || "pilot"}-${randomBytes(3).toString("hex")}`;
+}
+
+function rateLimitPilotFeedback(req, res, next) {
+  res.setHeader("Cache-Control", "no-store");
+  const now = Date.now();
+  for (const [ip, bucket] of pilotFeedbackAttempts) {
+    if (now - bucket.windowStart >= 60 * 60 * 1000) pilotFeedbackAttempts.delete(ip);
+  }
+  const key = req.ip || "unknown";
+  const bucket = pilotFeedbackAttempts.get(key) || { count: 0, windowStart: now };
+  if (bucket.count >= 10) {
+    return res.status(429).json({ success: false, error: "Too many feedback submissions. Please try again later." });
+  }
+  bucket.count += 1;
+  pilotFeedbackAttempts.set(key, bucket);
+  if (pilotFeedbackAttempts.size > 10000) {
+    for (const [ip, entry] of pilotFeedbackAttempts) {
+      if (now - entry.windowStart >= 60 * 60 * 1000) pilotFeedbackAttempts.delete(ip);
+    }
+    if (pilotFeedbackAttempts.size > 10000) {
+      pilotFeedbackAttempts.delete(pilotFeedbackAttempts.keys().next().value);
+    }
+  }
+  return next();
+}
+
+app.get("/api/pilots", asyncRoute(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const pilots = await db.database.prepare(`
+    SELECT pilot.id, pilot.slug, pilot.title, pilot.problem, pilot.description,
+      pilot.status, pilot.created_at, pilot.updated_at,
+      COUNT(feedback.id)::INTEGER AS feedback_count
+    FROM relay_pilots pilot
+    LEFT JOIN relay_pilot_feedback feedback ON feedback.pilot_id = pilot.id
+    WHERE pilot.status IN ('testing', 'paused', 'integrated')
+    GROUP BY pilot.id
+    ORDER BY pilot.updated_at DESC, pilot.id DESC
+  `).all();
+  return res.json({ success: true, pilots });
+}));
+
+app.get("/api/pilots/:slug", asyncRoute(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(req.params.slug)) {
+    return res.status(404).json({ success: false, error: "Pilot not found." });
+  }
+  const pilot = await db.database.prepare(`
+    SELECT id, slug, title, problem, description, status, created_at, updated_at,
+      CASE WHEN status = 'testing' THEN prototype_html ELSE NULL END AS prototype_html
+    FROM relay_pilots
+    WHERE slug = $1 AND status IN ('testing', 'paused', 'integrated')
+  `).get(req.params.slug);
+  if (!pilot) return res.status(404).json({ success: false, error: "Pilot not found." });
+  if (pilot.status === "testing") pilot.prototypeHtml = pilot.prototype_html;
+  delete pilot.prototype_html;
+  return res.json({ success: true, pilot });
+}));
+
+app.post("/api/pilots/:slug/feedback", rateLimitPilotFeedback, asyncRoute(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const body = pilotRequestBody(req);
+  const feedbackType = body.feedbackType;
+  const message = requiredPilotText(body.message, 4000);
+  if (!["bug", "confusing", "idea", "positive"].includes(feedbackType) || !message) {
+    return res.status(400).json({
+      success: false,
+      error: "Choose a feedback type and enter feedback (up to 4,000 characters)."
+    });
+  }
+  const pilot = await db.database.prepare(
+    "SELECT id FROM relay_pilots WHERE slug = $1 AND status = 'testing'"
+  ).get(req.params.slug);
+  if (!pilot) return res.status(404).json({ success: false, error: "This pilot is not accepting feedback." });
+  const feedback = await db.database.prepare(`
+    INSERT INTO relay_pilot_feedback (pilot_id, feedback_type, message)
+    VALUES ($1, $2, $3)
+    RETURNING id, created_at
+  `).get(pilot.id, feedbackType, message);
+  return res.status(201).json({ success: true, feedback: { id: feedback.id, createdAt: feedback.created_at } });
+}));
+
+app.get("/admin/pilots", asyncRoute(async (req, res) => {
+  if (!authorizeAdminRequest(req, res, config.ownerAdminToken, "OWNER_ADMIN_TOKEN")) return;
+  const pilots = await db.database.prepare(`
+    SELECT pilot.id, pilot.slug, pilot.title, pilot.problem, pilot.description,
+      pilot.prototype_html, pilot.status, pilot.created_at, pilot.updated_at,
+      COUNT(feedback.id)::INTEGER AS feedback_count
+    FROM relay_pilots pilot
+    LEFT JOIN relay_pilot_feedback feedback ON feedback.pilot_id = pilot.id
+    GROUP BY pilot.id
+    ORDER BY pilot.updated_at DESC, pilot.id DESC
+  `).all();
+  return res.json({ success: true, pilots });
+}));
+
+app.get("/admin/pilots/:pilotId/feedback", asyncRoute(async (req, res) => {
+  if (!authorizeAdminRequest(req, res, config.ownerAdminToken, "OWNER_ADMIN_TOKEN")) return;
+  const pilotId = /^\d+$/.test(req.params.pilotId) ? Number.parseInt(req.params.pilotId, 10) : 0;
+  if (!Number.isSafeInteger(pilotId) || pilotId < 1) {
+    return res.status(400).json({ success: false, error: "Invalid pilot." });
+  }
+  const feedback = await db.database.prepare(`
+    SELECT id, feedback_type, message, created_at
+    FROM relay_pilot_feedback WHERE pilot_id = $1
+    ORDER BY created_at DESC, id DESC
+  `).all(pilotId);
+  return res.json({ success: true, feedback });
+}));
+
+app.post("/admin/pilots", asyncRoute(async (req, res) => {
+  if (!authorizeAdminRequest(req, res, config.ownerAdminToken, "OWNER_ADMIN_TOKEN")) return;
+  const body = pilotRequestBody(req);
+  const title = requiredPilotText(body.title, 120);
+  const problem = requiredPilotText(body.problem, 500);
+  const description = requiredPilotText(body.description, 1200);
+  const prototypeHtml = requiredPilotText(body.prototypeHtml, 40000);
+  const status = body.status || "draft";
+  if (!title || !problem || !description || !prototypeHtml
+    || !["draft", "testing", "paused", "integrated"].includes(status)) {
+    return res.status(400).json({
+      success: false,
+      error: "Enter valid pilot details and choose Draft, Testing, Paused, or Integrated."
+    });
+  }
+  const pilot = await db.database.prepare(`
+    INSERT INTO relay_pilots (slug, title, problem, description, prototype_html, status)
+    VALUES ($1, $2, $3, $4, $5, $6)
+    RETURNING id, slug, title, problem, description, prototype_html, status, created_at, updated_at
+  `).get(pilotSlug(title), title, problem, description, prototypeHtml, status);
+  return res.status(201).json({ success: true, pilot });
+}));
+
+app.patch("/admin/pilots/:pilotId", asyncRoute(async (req, res) => {
+  if (!authorizeAdminRequest(req, res, config.ownerAdminToken, "OWNER_ADMIN_TOKEN")) return;
+  const body = pilotRequestBody(req);
+  const pilotId = /^\d+$/.test(req.params.pilotId) ? Number.parseInt(req.params.pilotId, 10) : 0;
+  const title = requiredPilotText(body.title, 120);
+  const problem = requiredPilotText(body.problem, 500);
+  const description = requiredPilotText(body.description, 1200);
+  const prototypeHtml = requiredPilotText(body.prototypeHtml, 40000);
+  const status = body.status;
+  if (!Number.isSafeInteger(pilotId) || pilotId < 1
+    || !title || !problem || !description || !prototypeHtml
+    || !["draft", "testing", "paused", "integrated"].includes(status)) {
+    return res.status(400).json({
+      success: false,
+      error: "Provide valid pilot details and choose Draft, Testing, Paused, or Integrated."
+    });
+  }
+  const pilot = await db.database.prepare(`
+    UPDATE relay_pilots
+    SET title = $2, problem = $3, description = $4, prototype_html = $5,
+      status = $6, updated_at = CURRENT_TIMESTAMP
+    WHERE id = $1
+    RETURNING id, slug, title, problem, description, prototype_html, status, created_at, updated_at
+  `).get(pilotId, title, problem, description, prototypeHtml, status);
+  if (!pilot) return res.status(404).json({ success: false, error: "Pilot not found." });
+  return res.json({ success: true, pilot });
+}));
+
 app.options("/api/inquiries", allowInquirySubmissionCors, (_req, res) => {
   res.sendStatus(204);
 });
@@ -246,13 +422,13 @@ app.post("/api/inquiries", allowInquirySubmissionCors, rateLimitInquirySubmissio
   const message = typeof req.body.message === "string" ? req.body.message.trim() : "";
   const inquiryType = typeof req.body.inquiryType === "string" ? req.body.inquiryType.trim() : "Contact inquiry";
 
-  if (!name || name.length > 120 || company.length > 160
-    || (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
-    || !/^\+[1-9]\d{7,14}$/.test(phone) || !message || message.length > 1500
+  if (!name || name.length > 120 || !company || company.length > 160
+    || !email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    || (phone && !/^\+[1-9]\d{7,14}$/.test(phone)) || !message || message.length > 1500
     || !["Contact inquiry", "Sales inquiry", "Demo request"].includes(inquiryType)) {
     return res.status(400).json({
       success: false,
-      error: "Provide a name (up to 120 characters), optional company, valid email if provided, E.164 phone number, and message (up to 1500 characters)."
+      error: "Provide your name, company, a valid work email, and a message (up to 1500 characters). If you add a phone number, use international format."
     });
   }
 

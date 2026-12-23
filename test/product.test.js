@@ -3060,11 +3060,27 @@ test("public pages and the inquiry app remain available", {
   assert.match(firstInquiryEmail.text, /Test User/);
   assert.match(firstInquiryEmail.text, /Company: Example Co/);
   assert.match(firstInquiryEmail.text, /user@example\.test/);
+  assert.match(firstInquiryEmail.text, /Phone: \+15551234567/);
   assert.match(firstInquiryEmail.text, /Test inquiry/);
   assert.equal(firstInquiryEmail.reply_to, "user@example.test");
   assert.equal(telegramMessages.length, 1);
   assert.equal(telegramMessages[0].chat_id, "test-telegram-chat");
   assert.match(telegramMessages[0].text, /New Sales inquiry/);
+
+  const inquiryWithoutPhone = await request("/api/inquiries", {
+    method: "POST",
+    body: {
+      name: "No Phone User",
+      company: "Example Co",
+      email: "no-phone@example.test",
+      message: "Testing the streamlined contact form",
+      inquiryType: "Contact inquiry"
+    }
+  });
+  assert.equal(inquiryWithoutPhone.response.status, 201);
+  assert.match(emailMessages.at(-1).text, /No Phone User/);
+  assert.doesNotMatch(emailMessages.at(-1).text, /Phone:/);
+  assert.doesNotMatch(telegramMessages.at(-1).text, /Phone:/);
 
   telegramProviderStatus = 503;
   const inquiryWithFailedNotification = await request("/api/inquiries", {

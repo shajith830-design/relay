@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8fafc">
+  <meta name="description" content="Try small Relay Pilot Lab experiments and share private feedback with the Relay team.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Pilot Lab | Relay</title>
+  <link rel="icon" type="image/png" href="/relayautomation-favicon.png">
+  <link rel="stylesheet" href="/pilot-lab.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/">Relay <span>Pilot Lab</span></a>
+    <a class="back-link" href="/">Back to Relay</a>
+  </header>
+
+  <main class="page-shell">
+    <section class="intro">
+      <p class="eyebrow">SMALL PROBLEMS · REAL FEEDBACK</p>
+      <h1>Try a solution before it becomes Relay.</h1>
+      <p>Each pilot explores one specific problem. Try the prototype, tell us what worked or got in your way, and help us improve it. Pilots are experiments, not part of the main Relay product yet.</p>
+      <p class="privacy-note">Please don’t enter confidential, customer, or payment information in a pilot. Feedback is shared privately with the Relay pilot owner.</p>
+      <p class="privacy-note"><a href="/privacy.html">Read Relay’s privacy notice.</a></p>
+    </section>
+
+    <section id="directory-view" class="section-block" aria-labelledby="directory-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">OPEN EXPERIMENTS</p>
+          <h2 id="directory-title">Pilot directory</h2>
+        </div>
+        <button id="refresh-directory" class="button secondary" type="button">Refresh</button>
+      </div>
+      <p id="directory-status" class="status" role="status" aria-live="polite">Loading pilots…</p>
+      <div id="pilot-list" class="pilot-grid"></div>
+    </section>
+
+    <section id="pilot-view" class="section-block pilot-view" hidden aria-labelledby="pilot-title">
+      <button id="back-to-directory" class="text-button" type="button">← All pilots</button>
+      <div class="pilot-heading">
+        <div>
+          <p id="pilot-status-label" class="eyebrow"></p>
+          <h2 id="pilot-title"></h2>
+          <p id="pilot-problem" class="problem-statement"></p>
+          <p id="pilot-description" class="description"></p>
+        </div>
+        <button id="copy-pilot-link" class="button secondary" type="button">Copy pilot link</button>
+      </div>
+
+      <div id="prototype-panel" class="prototype-panel">
+        <div class="prototype-topline">
+          <strong>Prototype</strong>
+          <span>Experiment only · isolated from Relay workspaces</span>
+        </div>
+        <iframe id="prototype-frame" title="Pilot prototype" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+      </div>
+      <p id="pilot-not-testing" class="notice" hidden></p>
+
+      <section id="feedback-panel" class="feedback-panel" aria-labelledby="feedback-title">
+        <p class="eyebrow">HELP SHAPE THE NEXT VERSION</p>
+        <h3 id="feedback-title">What was your experience?</h3>
+        <p>Be specific: what were you trying to do, what happened, and what would make it easier?</p>
+        <form id="feedback-form">
+          <label for="feedback-type">What kind of feedback is this?</label>
+          <select id="feedback-type" name="feedbackType" required>
+            <option value="bug">Something didn’t work</option>
+            <option value="confusing">Something was confusing</option>
+            <option value="idea">I have an improvement idea</option>
+            <option value="positive">Something worked well</option>
+          </select>
+          <label for="feedback-message">Your feedback</label>
+          <textarea id="feedback-message" name="message" rows="5" maxlength="4000" required placeholder="Tell us what happened…"></textarea>
+          <button id="feedback-submit" class="button primary" type="submit">Send private feedback</button>
+          <p id="feedback-status" class="status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+    </section>
+
+    <section class="owner-section" aria-labelledby="owner-title">
+      <details id="owner-tools">
+        <summary id="owner-title">Pilot owner tools</summary>
+        <div id="owner-login-panel" class="owner-login">
+          <p>Sign in with your private Relay owner token to create pilots, review feedback, and change a pilot’s status.</p>
+          <form id="owner-login-form" class="inline-form">
+            <label class="sr-only" for="owner-token">Owner admin token</label>
+            <input id="owner-token" type="password" autocomplete="current-password" placeholder="Owner admin token" required>
+            <button class="button secondary" type="submit">Sign in</button>
+          </form>
+          <p id="owner-login-status" class="status" role="status" aria-live="polite"></p>
+        </div>
+        <div id="owner-manager" hidden>
+          <div class="owner-toolbar">
+            <p>Drafts are private. Set a pilot to <strong>Testing</strong> when you’re ready to share it. Marking it <strong>Integrated</strong> only records your decision; it does not deploy code to Relay.</p>
+            <button id="owner-signout" class="text-button" type="button">Sign out</button>
+          </div>
+          <div class="owner-layout">
+            <section class="owner-card">
+              <div class="section-heading compact">
+                <h3>Create or edit a pilot</h3>
+                <button id="new-pilot" class="text-button" type="button">New pilot</button>
+              </div>
+              <form id="pilot-form">
+                <input id="pilot-id" type="hidden">
+                <label for="pilot-edit-title">Pilot name</label>
+                <input id="pilot-edit-title" maxlength="120" required placeholder="For example: Follow-up reminder helper">
+                <label for="pilot-edit-problem">One problem this solves</label>
+                <textarea id="pilot-edit-problem" maxlength="500" rows="3" required placeholder="Describe the specific painful task."></textarea>
+                <label for="pilot-edit-description">What testers should try</label>
+                <textarea id="pilot-edit-description" maxlength="1200" rows="3" required placeholder="Explain what this prototype does and what you want to learn."></textarea>
+                <label for="pilot-edit-html">Prototype HTML</label>
+                <textarea id="pilot-edit-html" maxlength="40000" rows="12" required spellcheck="false" placeholder="Paste a self-contained HTML prototype here. Keep prototype data fictional. Network requests and external assets are blocked in the preview."></textarea>
+                <p class="hint">The prototype runs in a sandboxed frame, separate from Relay sessions. Use a self-contained HTML page; server-side code, external services, and multi-file projects are not supported here.</p>
+                <label for="pilot-edit-status">Pilot status</label>
+                <select id="pilot-edit-status">
+                  <option value="draft">Draft · only visible to you</option>
+                  <option value="testing">Testing · public and accepting feedback</option>
+                  <option value="paused">Paused · listed, not accepting feedback</option>
+                  <option value="integrated">Integrated · recorded as added to Relay</option>
+                </select>
+                <div class="form-actions">
+                  <button id="preview-prototype" class="button secondary" type="button">Preview safely</button>
+                  <button id="save-pilot" class="button primary" type="submit">Save pilot</button>
+                </div>
+                <p id="pilot-save-status" class="status" role="status" aria-live="polite"></p>
+              </form>
+              <div id="owner-preview-panel" class="owner-preview" hidden>
+                <strong>Private preview</strong>
+                <iframe id="owner-preview-frame" title="Private pilot preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+              </div>
+            </section>
+            <section class="owner-card">
+              <h3>Your pilots and feedback</h3>
+              <p id="owner-pilot-status" class="status" role="status" aria-live="polite"></p>
+              <div id="owner-pilot-list" class="owner-pilot-list"></div>
+              <div id="owner-feedback" class="owner-feedback" hidden>
+                <h4>Private tester feedback</h4>
+                <p id="owner-feedback-status" class="status" role="status" aria-live="polite"></p>
+                <ol id="feedback-list" class="feedback-list"></ol>
+              </div>
+            </section>
+          </div>
+        </div>
+      </details>
+    </section>
+  </main>
+  <script src="/pilot-lab.js" defer></script>
+</body>
+</html>

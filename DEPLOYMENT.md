@@ -143,7 +143,7 @@ Relay does not process payments. Public workspace creation is disabled. Clients 
    $ownerAdminToken
    ```
 
-   Copy the generated value directly into the Cloudflare Worker secret. Treat it as a password: it can create and renew paid client workspaces. Do not put it in source control, send it to customers, or reuse `INQUIRIES_API_TOKEN`. If exposed, replace it in Cloudflare and redeploy.
+   Copy the generated value directly into the Cloudflare Worker secret. Treat it as a password: it can create and renew paid client workspaces, create pilots, and read pilot feedback. Do not put it in source control, send it to customers, or reuse `INQUIRIES_API_TOKEN`. If exposed, replace it in Cloudflare and redeploy.
 3. Keep `INQUIRIES_API_TOKEN` as a separate secret for the inquiries dashboard; it does not grant owner-console access.
 4. Save the variable and redeploy the Production deployment so the server receives it.
 5. Open `https://<your-domain>/relay-owner-console.html` directly, enter `OWNER_ADMIN_TOKEN`, and select **Continue**. This page is not linked in customer navigation and has `noindex`; actual workspace data and actions are protected by the server token. Do not rely on the hidden URL as the security boundary.
@@ -152,6 +152,12 @@ Relay does not process payments. Public workspace creation is disabled. Clients 
 8. After renewal payment, find the client in **Client workspaces** and select **Add 1 month**. If the subscription has expired, the month starts immediately; if still active, the extra month is added after its current expiry.
 
 Starter includes 3 members, 5 active implementations, and 3 templates. Growth includes 10 members, 20 active implementations, and unlimited templates. Custom limits are agreed in advance. Limits are enforced by the API as well as shown in the workspace; members include pending invitations, and an implementation is active while it has unfinished tasks or required customer information not yet submitted. Growth and Custom also include task prerequisites, blocker tracking with next actions, and template revision history and restore. All workspace members lose access when that workspace's subscription expires.
+
+## Pilot Lab
+
+`https://<your-domain>/pilot-lab.html` is a public directory for small, problem-specific experiments, separate from Relay workspaces. Enter the `OWNER_ADMIN_TOKEN` in **Pilot owner tools** to create and edit pilots. New pilots begin as private drafts; change the status to **Testing** when ready to publish and share the pilot URL. Testers do not need Relay accounts. They can try the prototype and send feedback that only authenticated pilot owner tools can read. Feedback does not collect tester email addresses.
+
+The pilot prototype is a self-contained HTML page rendered in a sandboxed iframe. Scripts can run inside that frame, but its opaque origin and Content Security Policy block network requests, external assets, forms, and access to Relay sessions. Use fictional data only; the embedded prototype does not support backend code, external services, or multi-file apps. **Integrated** records that you intend to move the solution into Relay; it does not deploy or merge code. Build and verify the feature in the main product separately before releasing it. Migration `029_pilot_lab.sql` creates the pilot and feedback records.
 
 Migration `004_workspace_plans.sql` preserves existing subscriptions as Custom with no capacity caps, so current access and features are not reduced. Review existing workspaces in the owner console and change each to its agreed plan and limits. The `npm run provision:workspace` operator command also asks for a plan and, for Custom, its limits.
 

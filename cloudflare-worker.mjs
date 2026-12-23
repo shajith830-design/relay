@@ -28,6 +28,7 @@ import explainableDelayEconomicsMigration from "./migrations/025_explainable_del
 import phaseFivePlaybookLearningMigration from "./migrations/026_phase5_playbook_learning.sql";
 import founding50BetaMigration from "./migrations/027_founding50_beta.sql";
 import founding50UsernamesMigration from "./migrations/028_founding50_usernames.sql";
+import pilotLabMigration from "./migrations/029_pilot_lab.sql";
 
 const backendPaths = [
   "/api",
@@ -98,7 +99,8 @@ async function getBackendHandler(env) {
     "025_explainable_delay_economics.sql": explainableDelayEconomicsMigration,
     "026_phase5_playbook_learning.sql": phaseFivePlaybookLearningMigration,
     "027_founding50_beta.sql": founding50BetaMigration,
-    "028_founding50_usernames.sql": founding50UsernamesMigration
+    "028_founding50_usernames.sql": founding50UsernamesMigration,
+    "029_pilot_lab.sql": pilotLabMigration
   };
 
   handlerPromise ??= (async () => {
