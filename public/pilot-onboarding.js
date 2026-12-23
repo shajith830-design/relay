@@ -126,8 +126,8 @@
 
   async function generatePlan(){
     await saveHandoff();
-    const problems=split(account.onboarding_problems).slice(0,3);
-    const outcomes=split(account.outcomes).slice(0,5);
+    const problems=split(document.getElementById("handoff-problems")?.value || "").slice(0,3);
+    const outcomes=split(document.getElementById("handoff-outcomes")?.value || "").slice(0,5);
     const count=Math.min(5,Math.max(problems.length,outcomes.length)||1);
     await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"DELETE"});
     for(let i=0;i<count;i++){

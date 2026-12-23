@@ -3496,10 +3496,11 @@ function installProductRoutes(app, db, isProduction) {
     const status = ["To Do", "In Progress", "Done"].includes(req.body.status) ? req.body.status : null;
     if (!status) return sendError(res, 400, "Invalid task status.");
     const task = await database.prepare(`
-      UPDATE pilot_onboarding_tasks t SET status=$3
-      FROM pilot_onboarding_accounts a
-      WHERE t.id=$1 AND t.account_id=a.id AND a.owner_token=$2
-      RETURNING t.*
+      UPDATE pilot_onboarding_tasks
+      SET status=$3
+      WHERE id=$1
+        AND account_id=(SELECT id FROM pilot_onboarding_accounts WHERE owner_token=$2)
+      RETURNING *
     `).get(req.params.taskId, req.params.ownerToken, status);
     if (!task) return sendError(res, 404, "Task not found.");
     return res.json({ task });
@@ -3509,11 +3510,11 @@ function installProductRoutes(app, db, isProduction) {
     const guide = Array.isArray(req.body.guide) ? req.body.guide.slice(0, 5) : [];
     if (guide.length < 3) return sendError(res, 400, "Enter 3–5 guide steps.");
     const task = await database.prepare(`
-      UPDATE pilot_onboarding_tasks t
+      UPDATE pilot_onboarding_tasks
       SET guide=$3::jsonb, screenshot_placeholder=$4, video_url=$5
-      FROM pilot_onboarding_accounts a
-      WHERE t.id=$1 AND t.account_id=a.id AND a.owner_token=$2
-      RETURNING t.*
+      WHERE id=$1
+        AND account_id=(SELECT id FROM pilot_onboarding_accounts WHERE owner_token=$2)
+      RETURNING *
     `).get(req.params.taskId, req.params.ownerToken, JSON.stringify(guide),
       requiredText(req.body.screenshotPlaceholder, 240), requiredText(req.body.videoUrl, 500));
     if (!task) return sendError(res, 404, "Task not found.");
