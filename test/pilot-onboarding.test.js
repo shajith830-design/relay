@@ -16,7 +16,7 @@ test("sales-to-onboarding pilot covers handoff, activation planning, guides, and
   assert.match(script, /Outcomes/);
   assert.match(script, /Generate activation plan/);
   assert.match(script, /saveGuide/);
-  assert.match(script, /copyMagicLink/);
+  assert.match(script, /copyLink/);
   assert.doesNotMatch(script, /northstar|atlas|demo=1/);
   assert.match(page, /Customer Magic Link/);
   assert.match(routes, /pilot_onboarding_enabled/);

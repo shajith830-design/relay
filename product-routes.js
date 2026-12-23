@@ -3407,6 +3407,130 @@ function installProductRoutes(app, db, isProduction) {
     return res.status(201).json({ success: true });
   });
 
+  app.post("/api/pilot-onboarding/accounts", sameOrigin, async (req, res) => {
+    const name = requiredText(req.body.name, 160);
+    if (!name) return sendError(res, 400, "Enter a customer name.");
+    const tech = ["Low", "Medium", "High"].includes(req.body.techSavviness) ? req.body.techSavviness : "Medium";
+    const ownerToken = randomBytes(32).toString("base64url");
+    const magicToken = randomBytes(32).toString("base64url");
+    const account = await database.prepare(`
+      INSERT INTO pilot_onboarding_accounts
+        (workspace_id, name, primary_pain, onboarding_problems, outcomes, workarounds,
+         use_cases, tech_savviness, magic_token, owner_token)
+      VALUES (NULL,$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)
+      RETURNING id,name,primary_pain,onboarding_problems,outcomes,workarounds,use_cases,
+                tech_savviness,magic_token,owner_token
+    `).get(name, requiredText(req.body.primaryPain, 2000),
+      requiredText(req.body.onboardingProblems, 4000), requiredText(req.body.outcomes, 4000),
+      requiredText(req.body.workarounds, 4000),
+      JSON.stringify(Array.isArray(req.body.useCases) ? req.body.useCases : []),
+      tech, magicToken, ownerToken);
+    return res.status(201).json({ account });
+  });
+
+  app.get("/api/pilot-onboarding/accounts/:ownerToken", async (req, res) => {
+    const account = await database.prepare(`
+      SELECT * FROM pilot_onboarding_accounts WHERE owner_token=$1
+    `).get(req.params.ownerToken);
+    if (!account) return sendError(res, 404, "Pilot workspace not found.");
+    const tasks = await database.prepare(`
+      SELECT * FROM pilot_onboarding_tasks WHERE account_id=$1 ORDER BY id
+    `).all(account.id);
+    const tickets = await database.prepare(`
+      SELECT * FROM pilot_onboarding_tickets WHERE account_id=$1 ORDER BY created_at DESC
+    `).all(account.id);
+    return res.json({ account, tasks, tickets });
+  });
+
+  app.patch("/api/pilot-onboarding/accounts/:ownerToken", sameOrigin, async (req, res) => {
+    const tech = ["Low", "Medium", "High"].includes(req.body.techSavviness) ? req.body.techSavviness : "Medium";
+    const account = await database.prepare(`
+      UPDATE pilot_onboarding_accounts
+      SET name=$2, primary_pain=$3, onboarding_problems=$4, outcomes=$5, workarounds=$6,
+          use_cases=$7::jsonb, tech_savviness=$8, updated_at=CURRENT_TIMESTAMP
+      WHERE owner_token=$1
+      RETURNING *
+    `).get(req.params.ownerToken, requiredText(req.body.name, 160),
+      requiredText(req.body.primaryPain, 2000), requiredText(req.body.onboardingProblems, 4000),
+      requiredText(req.body.outcomes, 4000), requiredText(req.body.workarounds, 4000),
+      JSON.stringify(Array.isArray(req.body.useCases) ? req.body.useCases : []), tech);
+    if (!account) return sendError(res, 404, "Pilot workspace not found.");
+    return res.json({ account });
+  });
+
+  app.post("/api/pilot-onboarding/accounts/:ownerToken/tasks", sameOrigin, async (req, res) => {
+    const account = await database.prepare(`SELECT id FROM pilot_onboarding_accounts WHERE owner_token=$1`).get(req.params.ownerToken);
+    if (!account) return sendError(res, 404, "Pilot workspace not found.");
+    if (!["phase1", "phase2"].includes(req.body.phase)) return sendError(res, 400, "Invalid phase.");
+    const task = await database.prepare(`
+      INSERT INTO pilot_onboarding_tasks
+        (account_id, phase, title, owner, target_date, status, expected_outcome, guide, screenshot_placeholder, video_url)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) RETURNING *
+    `).get(account.id, req.body.phase, requiredText(req.body.title, 240),
+      ["Customer", "CS Rep"].includes(req.body.owner) ? req.body.owner : "CS Rep",
+      requiredText(req.body.targetDate, 80),
+      ["To Do", "In Progress", "Done"].includes(req.body.status) ? req.body.status : "To Do",
+      requiredText(req.body.expectedOutcome, 2000),
+      JSON.stringify(Array.isArray(req.body.guide) ? req.body.guide : []),
+      requiredText(req.body.screenshotPlaceholder, 240), requiredText(req.body.videoUrl, 500));
+    return res.status(201).json({ task });
+  });
+
+  app.delete("/api/pilot-onboarding/accounts/:ownerToken/tasks", sameOrigin, async (req, res) => {
+    await database.prepare(`
+      DELETE FROM pilot_onboarding_tasks t
+      USING pilot_onboarding_accounts a
+      WHERE t.account_id=a.id AND a.owner_token=$1
+    `).run(req.params.ownerToken);
+    return res.json({ success: true });
+  });
+
+  app.get("/api/pilot-onboarding/customer/:magicToken", async (req, res) => {
+    const account = await database.prepare(`SELECT * FROM pilot_onboarding_accounts WHERE magic_token=$1`).get(req.params.magicToken);
+    if (!account) return sendError(res, 404, "Customer link not found or expired.");
+    const tasks = await database.prepare(`SELECT * FROM pilot_onboarding_tasks WHERE account_id=$1 ORDER BY id`).all(account.id);
+    return res.json({ account, tasks });
+  });
+
+  app.patch("/api/pilot-onboarding/accounts/:ownerToken/tasks/:taskId", sameOrigin, async (req, res) => {
+    const status = ["To Do", "In Progress", "Done"].includes(req.body.status) ? req.body.status : null;
+    if (!status) return sendError(res, 400, "Invalid task status.");
+    const task = await database.prepare(`
+      UPDATE pilot_onboarding_tasks t SET status=$3
+      FROM pilot_onboarding_accounts a
+      WHERE t.id=$1 AND t.account_id=a.id AND a.owner_token=$2
+      RETURNING t.*
+    `).get(req.params.taskId, req.params.ownerToken, status);
+    if (!task) return sendError(res, 404, "Task not found.");
+    return res.json({ task });
+  });
+
+  app.patch("/api/pilot-onboarding/accounts/:ownerToken/tasks/:taskId/guide", sameOrigin, async (req, res) => {
+    const guide = Array.isArray(req.body.guide) ? req.body.guide.slice(0, 5) : [];
+    if (guide.length < 3) return sendError(res, 400, "Enter 3–5 guide steps.");
+    const task = await database.prepare(`
+      UPDATE pilot_onboarding_tasks t
+      SET guide=$3::jsonb, screenshot_placeholder=$4, video_url=$5
+      FROM pilot_onboarding_accounts a
+      WHERE t.id=$1 AND t.account_id=a.id AND a.owner_token=$2
+      RETURNING t.*
+    `).get(req.params.taskId, req.params.ownerToken, JSON.stringify(guide),
+      requiredText(req.body.screenshotPlaceholder, 240), requiredText(req.body.videoUrl, 500));
+    if (!task) return sendError(res, 404, "Task not found.");
+    return res.json({ task });
+  });
+
+  app.post("/api/pilot-onboarding/customer/:magicToken/tickets", sameOrigin, async (req, res) => {
+    const account = await database.prepare(`SELECT id FROM pilot_onboarding_accounts WHERE magic_token=$1`).get(req.params.magicToken);
+    if (!account) return sendError(res, 404, "Customer link not found or expired.");
+    const ticket = await database.prepare(`
+      INSERT INTO pilot_onboarding_tickets (account_id, task_id, guide_step, message)
+      VALUES ($1,$2,$3,$4) RETURNING *
+    `).get(account.id, req.body.taskId || null, Number.isInteger(req.body.guideStep) ? req.body.guideStep : null,
+      requiredText(req.body.message, 4000));
+    return res.status(201).json({ ticket });
+  });
+
   app.get("/api/product/help-chat", requireSession, async (req, res) => {
     const messages = await (database.prepare(`
       SELECT id, role, content, created_at

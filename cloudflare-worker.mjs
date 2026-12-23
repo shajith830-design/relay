@@ -32,6 +32,7 @@ import standardFreeTrialMigration from "./migrations/030_standard_free_trial.sql
 import pilotLabMigration from "./migrations/029_pilot_lab.sql";
 import pilotOnboardingFlagMigration from "./migrations/031_pilot_onboarding_flag.sql";
 import pilotOnboardingLiveMigration from "./migrations/032_pilot_onboarding_live.sql";
+import pilotOnboardingPublicMigration from "./migrations/033_pilot_onboarding_public.sql";
 
 const backendPaths = [
   "/api",
@@ -106,7 +107,8 @@ async function getBackendHandler(env) {
     "030_standard_free_trial.sql": standardFreeTrialMigration,
     "029_pilot_lab.sql": pilotLabMigration,
     "031_pilot_onboarding_flag.sql": pilotOnboardingFlagMigration,
-    "032_pilot_onboarding_live.sql": pilotOnboardingLiveMigration
+    "032_pilot_onboarding_live.sql": pilotOnboardingLiveMigration,
+    "033_pilot_onboarding_public.sql": pilotOnboardingPublicMigration
   };
 
   handlerPromise ??= (async () => {
