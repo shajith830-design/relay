@@ -153,6 +153,7 @@
         <div class="nav-group">
           <span class="nav-group-label">Manage workspace</span>
           <button class="nav-item" data-view="integrations" data-plan-feature="hubspot" data-role-capability="administerWorkspace" hidden><span aria-hidden="true">⇄</span> Integrations</button>
+          <a class="nav-item" id="pilot-onboarding-nav" href="pilot-onboarding.html" hidden><span aria-hidden="true">◉</span> Sales-to-Onboarding Pilot <span class="pilot-badge">Pilot Beta</span></a>
           <button class="nav-item" data-view="settings"><span aria-hidden="true">⚙</span> Settings</button>
         </div>
         <div class="nav-group">
@@ -1084,6 +1085,14 @@
                   <small>Reminders are sent once on the due date and daily while overdue. Email requires a configured Resend sender.</small>
                 </div>
                 <button class="button secondary" type="submit">Save notification settings</button>
+              </form>
+            </div>
+            <div class="panel" data-role-capability="administerWorkspace">
+              <div class="panel-heading"><div><h2>Pilot features</h2><p>Enable experiments for this workspace only. Pilot features can change during testing.</p></div></div>
+              <form id="pilot-onboarding-settings-form" class="inline-form vertical">
+                <label class="check-field"><input id="pilot-onboarding-enabled" type="checkbox"> Enable Sales-to-Onboarding pilot</label>
+                <button class="button secondary" type="submit">Save pilot settings</button>
+                <p id="pilot-onboarding-settings-status" class="status" role="status" aria-live="polite"></p>
               </form>
             </div>
             <div class="field">

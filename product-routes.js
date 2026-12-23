@@ -2511,6 +2511,7 @@ function installProductRoutes(app, db, isProduction) {
         const membership = await (database.prepare(`
           SELECT w.id, w.name, m.role, s.expires_at AS subscription_expires_at, s.plan,
             s.member_limit, s.active_implementation_limit, s.template_limit,
+                s.pilot_onboarding_enabled,
             beta.status AS founding50_status, beta.trial_type AS free_trial_type,
             beta.registered_at AS founding50_registered_at,
             beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan,
@@ -2540,6 +2541,7 @@ function installProductRoutes(app, db, isProduction) {
           memberLimit: membership.member_limit,
           activeImplementationLimit: membership.active_implementation_limit,
           templateLimit: membership.template_limit,
+          pilotOnboardingEnabled: Boolean(membership.pilot_onboarding_enabled),
           founding50: membership.founding50_status ? {
             status: membership.founding50_status,
             participantName: membership.founding50_participant_name,
@@ -2601,6 +2603,7 @@ function installProductRoutes(app, db, isProduction) {
       SELECT s.user_id, s.workspace_id, s.expires_at, u.email, u.username, w.name AS workspace_name, m.role,
         subscription.expires_at AS subscription_expires_at, subscription.plan,
         subscription.member_limit, subscription.active_implementation_limit, subscription.template_limit,
+        subscription.pilot_onboarding_enabled,
         beta.status AS founding50_status, beta.trial_type AS free_trial_type,
         beta.registered_at AS founding50_registered_at,
         beta.last_active_at AS founding50_last_active_at, beta.selected_plan AS founding50_selected_plan,
@@ -2640,6 +2643,7 @@ function installProductRoutes(app, db, isProduction) {
       capabilities: getRoleCapabilities(session.role),
       subscriptionExpiresAt: session.subscription_expires_at,
       plan: session.plan,
+      pilotOnboardingEnabled: Boolean(session.pilot_onboarding_enabled),
       planDetails: getWorkspacePlanDetails(session.plan, {
         memberLimit: session.member_limit,
         activeImplementationLimit: session.active_implementation_limit,
@@ -2989,6 +2993,7 @@ function installProductRoutes(app, db, isProduction) {
         name: req.product.workspaceName,
         role: req.product.role,
         capabilities: req.product.capabilities,
+        pilotOnboardingEnabled: req.product.pilotOnboardingEnabled,
         subscriptionExpiresAt: req.product.subscriptionExpiresAt,
         plan: req.product.planDetails,
         ...(req.product.founding50 ? { founding50: req.product.founding50 } : {})
@@ -3207,6 +3212,32 @@ function installProductRoutes(app, db, isProduction) {
         updated_at = CURRENT_TIMESTAMP
     `).run(req.product.userId, next.theme, next.accent));
     return res.json(next);
+  });
+
+  app.get("/api/product/pilot-onboarding/settings", requireSession, async (req, res) => {
+    const row = await database.prepare(`
+      SELECT pilot_onboarding_enabled
+      FROM product_workspace_subscriptions
+      WHERE workspace_id = $1
+    `).get(req.product.workspaceId);
+    return res.json({ enabled: Boolean(row?.pilot_onboarding_enabled) });
+  });
+
+  app.patch("/api/product/pilot-onboarding/settings", sameOrigin, requireSession, async (req, res) => {
+    if (!isWorkspaceAdmin(req.product.role)) {
+      return sendError(res, 403, "Only workspace admins can change pilot settings.");
+    }
+    if (typeof req.body.enabled !== "boolean") {
+      return sendError(res, 400, "enabled must be true or false.");
+    }
+    await database.prepare(`
+      UPDATE product_workspace_subscriptions
+      SET pilot_onboarding_enabled = $2
+      WHERE workspace_id = $1
+    `).run(req.product.workspaceId, req.body.enabled);
+    await logWorkspaceAction(database, req.product.workspaceId, req.product.userId,
+      req.body.enabled ? "pilot.onboarding_enabled" : "pilot.onboarding_disabled", {});
+    return res.json({ enabled: req.body.enabled });
   });
 
   app.get("/api/product/help-chat", requireSession, async (req, res) => {

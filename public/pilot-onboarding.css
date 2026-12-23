@@ -1,0 +1,44 @@
+.pilot-page { margin: 0; background: #f6f8fb; color: #172033; }
+.pilot-topbar { height: 68px; display:flex; align-items:center; justify-content:space-between; padding:0 24px; background:#fff; border-bottom:1px solid #dde5ef; }
+.pilot-header-actions { display:flex; gap:10px; align-items:center; }
+.pilot-badge { border-radius:999px; padding:5px 9px; background:#eef2ff; color:#4f46e5; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; }
+.pilot-shell { display:grid; grid-template-columns:260px minmax(0,1fr); min-height:calc(100vh - 68px); }
+.pilot-sidebar { padding:24px 20px; background:#fff; border-right:1px solid #dde5ef; }
+.pilot-sidebar h1 { font-size:22px; margin:4px 0 24px; }
+.pilot-sidebar label { display:block; margin:18px 0 6px; font-size:12px; font-weight:700; }
+.pilot-sidebar select { width:100%; padding:9px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; }
+.pilot-nav { display:grid; gap:5px; margin-top:24px; }
+.pilot-nav button { border:0; border-radius:8px; padding:10px; background:transparent; text-align:left; cursor:pointer; color:#334155; }
+.pilot-nav button.active { background:#eef2ff; color:#3730a3; font-weight:700; }
+.pilot-metrics { border-top:1px solid #e2e8f0; margin-top:24px; padding-top:18px; }
+.pilot-metrics dl { display:grid; grid-template-columns:1fr auto; gap:8px; font-size:12px; }
+.pilot-metrics dt { color:#64748b; } .pilot-metrics dd { margin:0; font-weight:800; }
+.pilot-content { padding:28px; min-width:0; }
+.pilot-view-head { display:flex; justify-content:space-between; gap:20px; align-items:flex-start; margin-bottom:22px; }
+.pilot-view-head h2 { margin:4px 0 6px; } .pilot-view-head p { margin:0; color:#64748b; }
+.pilot-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.pilot-panel { border:1px solid #dde5ef; border-radius:14px; background:#fff; padding:20px; }
+.pilot-panel.full { grid-column:1/-1; }
+.pilot-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.pilot-fields label { display:grid; gap:6px; font-size:13px; font-weight:700; }
+.pilot-fields input,.pilot-fields textarea,.pilot-fields select { border:1px solid #cbd5e1; border-radius:8px; padding:10px; font:inherit; }
+.pilot-fields .full { grid-column:1/-1; }
+.gap { display:inline-flex; border-radius:999px; padding:4px 8px; font-size:11px; font-weight:800; }
+.gap.native { background:#dcfce7; color:#166534; } .gap.workaround { background:#fef3c7; color:#92400e; } .gap.unsupported { background:#fee2e2; color:#991b1b; }
+.account-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border-bottom:1px solid #eef2f7; padding:12px 0; }
+.account-row:last-child { border-bottom:0; }
+.phase-head { display:flex; justify-content:space-between; align-items:center; }
+.task-card { border:1px solid #dfe7f1; border-left-width:4px; border-radius:10px; padding:14px; margin-top:12px; background:#fff; }
+.task-card.high { border-left-color:#22c55e; } .task-card.low { border-left-color:#ef4444; }
+.task-meta { display:flex; flex-wrap:wrap; gap:8px 14px; color:#64748b; font-size:12px; }
+.task-actions { display:flex; gap:8px; margin-top:12px; }
+.guide { margin-top:12px; padding:12px; border-radius:8px; background:#f8fafc; }
+.guide ol { margin:8px 0 0; padding-left:20px; }
+.support-drawer { position:fixed; right:0; top:0; bottom:0; width:min(420px,92vw); background:#fff; border-left:1px solid #dbe4ef; box-shadow:-18px 0 50px #17203322; padding:22px; transform:translateX(105%); transition:.2s; z-index:20; }
+.support-drawer.open { transform:none; }
+.support-drawer textarea { width:100%; margin:10px 0; }
+.support-drawer-head { display:flex; justify-content:space-between; align-items:center; }
+.support-drawer-head button { border:0; background:transparent; font-size:24px; cursor:pointer; }
+.context-card { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin-bottom:16px; }
+dialog { width:min(520px,92vw); border:1px solid #dbe4ef; border-radius:14px; padding:22px; } dialog textarea { width:100%; } .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
+@media(max-width:900px){.pilot-shell{grid-template-columns:1fr}.pilot-sidebar{border-right:0;border-bottom:1px solid #dde5ef}.pilot-grid{grid-template-columns:1fr}.pilot-fields{grid-template-columns:1fr}.pilot-fields .full{grid-column:auto}}

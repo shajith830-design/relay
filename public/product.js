@@ -560,7 +560,20 @@ function showProduct() {
   updateTaskTimerDisplay();
   document.getElementById("workspace-name-display").textContent = state.workspace.name;
   document.getElementById("user-email").textContent = state.user.email || state.user.username || "";
+  const pilotNav = document.getElementById("pilot-onboarding-nav");
+  if (pilotNav) pilotNav.hidden = !state.workspace?.pilotOnboardingEnabled;
   scheduleSubscriptionExpiry(state.workspace.subscriptionExpiresAt);
+}
+
+async function loadPilotOnboardingSettings() {
+  const checkbox = document.getElementById("pilot-onboarding-enabled");
+  if (!checkbox) return;
+  try {
+    const settings = await api("/api/product/pilot-onboarding/settings");
+    checkbox.checked = settings.enabled;
+  } catch (error) {
+    document.getElementById("pilot-onboarding-settings-status").textContent = error.message;
+  }
 }
 
 function applyAppearance() {
@@ -576,6 +589,22 @@ async function loadPreferences() {
   state.preferences = await api("/api/product/preferences");
   applyAppearance();
 }
+
+document.getElementById("pilot-onboarding-settings-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = document.getElementById("pilot-onboarding-settings-status");
+  const enabled = document.getElementById("pilot-onboarding-enabled").checked;
+  status.textContent = "Saving pilot settings...";
+  try {
+    await api("/api/product/pilot-onboarding/settings", { method: "PATCH", body: { enabled } });
+    state.workspace.pilotOnboardingEnabled = enabled;
+    const pilotNav = document.getElementById("pilot-onboarding-nav");
+    if (pilotNav) pilotNav.hidden = !enabled;
+    status.textContent = enabled ? "Sales-to-Onboarding pilot enabled." : "Sales-to-Onboarding pilot disabled.";
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
 
 async function loadAccountDeletionChoices() {
   const summary = document.getElementById("account-deletion-summary");
@@ -3510,6 +3539,7 @@ authForm.addEventListener("submit", async (event) => {
       window.history.replaceState(null, "", window.location.pathname);
     }
     showProduct();
+    await loadPilotOnboardingSettings();
     await loadOnboarding();
     await loadWorkspace();
     await loadHelpHistory();

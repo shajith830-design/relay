@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sales-to-Onboarding Pilot | Relay</title>
+  <link rel="stylesheet" href="product.css">
+  <link rel="stylesheet" href="pilot-onboarding.css">
+</head>
+<body class="pilot-page">
+  <header class="pilot-topbar">
+    <a class="wordmark" href="product.html"><img class="wordmark-logo" src="assets/Futuristic%20RA%20Tech%20Monogram%20Logo.png" alt=""><span class="wordmark-name"><span>Relay</span><small>Automation</small></span></a>
+    <div class="pilot-header-actions"><span class="pilot-badge">Pilot Beta</span><button id="feedback-button" class="button secondary" type="button">Give Feedback</button></div>
+  </header>
+  <main class="pilot-shell">
+    <aside class="pilot-sidebar">
+      <p class="eyebrow">PILOT MODULE</p>
+      <h1>Sales-to-Onboarding</h1>
+      <label for="account-select">Sample account</label>
+      <select id="account-select"></select>
+      <label for="role-select">Demo view</label>
+      <select id="role-select">
+        <option value="sales">Sales Handoff</option>
+        <option value="cs">CS Dashboard</option>
+        <option value="customer">Customer Magic Link</option>
+        <option value="support">Support Agent View</option>
+      </select>
+      <nav class="pilot-nav" aria-label="Pilot views">
+        <button type="button" data-role="sales">Sales Handoff</button>
+        <button type="button" data-role="cs">CS Dashboard</button>
+        <button type="button" data-role="customer">Customer Magic Link</button>
+        <button type="button" data-role="support">Support Agent View</button>
+      </nav>
+      <section class="pilot-metrics">
+        <p class="eyebrow">PILOT SIGNALS</p>
+        <dl><dt>Time to First Win</dt><dd id="metric-time">—</dd><dt>Gap flags caught</dt><dd id="metric-gaps">0</dd><dt>Support tickets</dt><dd id="metric-tickets">0</dd></dl>
+      </section>
+    </aside>
+    <section class="pilot-content" id="pilot-content"></section>
+  </main>
+  <aside class="support-drawer" id="support-drawer" aria-hidden="true">
+    <div class="support-drawer-head"><h2>Support ticket</h2><button id="support-close" type="button" aria-label="Close">×</button></div>
+    <div id="support-context"></div>
+    <label for="support-message">What are you stuck on?</label>
+    <textarea id="support-message" rows="5"></textarea>
+    <button id="support-submit" class="button primary" type="button">Open ticket</button>
+  </aside>
+  <dialog id="feedback-dialog"><form method="dialog"><h2>Pilot feedback</h2><label for="feedback-text">What worked or caused friction?</label><textarea id="feedback-text" rows="5"></textarea><div class="dialog-actions"><button value="cancel" class="button secondary">Cancel</button><button id="feedback-save" value="save" class="button primary">Save feedback</button></div></form></dialog>
+  <script src="pilot-onboarding.js" defer></script>
+</body>
+</html>
