@@ -92,7 +92,17 @@
       const data=await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}`);
       account=data.account; tasks=(data.tasks||[]).map(normalizeTask); tickets=data.tickets||[];
       refreshAccountSelect(); render(); setSyncStatus("Saved");
-    } catch { setSyncStatus("Could not load saved workspace"); localStorage.removeItem(ownerStorageKey); ownerToken=""; renderCreate(); }
+    } catch(error) {
+      if(/workspace not found/i.test(error.message)){
+        localStorage.removeItem(ownerStorageKey); ownerToken=""; renderCreate();
+      } else if(account){
+        setSyncStatus("Could not sync — showing saved screen");
+        render();
+      } else {
+        setSyncStatus("Could not load saved workspace");
+        renderCreate();
+      }
+    }
   }
 
   function normalizeTask(task) {
@@ -196,38 +206,45 @@
   }
 
   async function generatePlan(){
-    await saveHandoff(false);
-    const problems=split(document.getElementById("handoff-problems")?.value || "").slice(0,3);
-    const outcomes=split(document.getElementById("handoff-outcomes")?.value || "").slice(0,5);
-    await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"DELETE"});
-    const templates=[];
-    (account.use_cases||[]).forEach(use=>{
-      (useCaseTemplates[use]||[]).forEach(template=>templates.push({...template,sourceUseCase:use}));
-    });
-    const problemTasks=problems.map((problem,i)=>({
-      title:`Resolve ${problem}`,owner:i%2?"CS Rep":"Customer",outcome:outcomes[i]||`A clear resolution is documented for ${problem}.`,
-      guide:techGuides[account.tech_savviness]||techGuides.Medium
-    }));
-    const outcomeTasks=outcomes.slice(problemTasks.length).map((outcome,i)=>({
-      title:`Deliver ${outcome}`,owner:i%2?"CS Rep":"Customer",outcome,
-      guide:techGuides[account.tech_savviness]||techGuides.Medium
-    }));
-    const firstWin=[...templates.map(template=>({title:template.title,owner:template.owner,outcome:template.outcome,guide:template.guide})),...problemTasks,...outcomeTasks].slice(0,5);
-    if(!firstWin.length)firstWin.push({title:"Confirm the First Win",owner:"CS Rep",outcome:"Customer and CS agree on the first deliverable.",guide:techGuides[account.tech_savviness]||techGuides.Medium});
-    for(let i=0;i<firstWin.length;i++){
-      const item=firstWin[i];
+    setStatus("Saving handoff...");
+    try {
+      await saveHandoff(false);
+      const problems=split(document.getElementById("handoff-problems")?.value || "").slice(0,3);
+      const outcomes=split(document.getElementById("handoff-outcomes")?.value || "").slice(0,5);
+      await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"DELETE"});
+      const templates=[];
+      (account.use_cases||[]).forEach(use=>{
+        (useCaseTemplates[use]||[]).forEach(template=>templates.push({...template,sourceUseCase:use}));
+      });
+      const problemTasks=problems.map((problem,i)=>({
+        title:`Resolve ${problem}`,owner:i%2?"CS Rep":"Customer",outcome:outcomes[i]||`A clear resolution is documented for ${problem}.`,
+        guide:techGuides[account.tech_savviness]||techGuides.Medium
+      }));
+      const outcomeTasks=outcomes.slice(problemTasks.length).map((outcome,i)=>({
+        title:`Deliver ${outcome}`,owner:i%2?"CS Rep":"Customer",outcome,
+        guide:techGuides[account.tech_savviness]||techGuides.Medium
+      }));
+      const firstWin=[...templates.map(template=>({title:template.title,owner:template.owner,outcome:template.outcome,guide:template.guide})),...problemTasks,...outcomeTasks].slice(0,5);
+      if(!firstWin.length)firstWin.push({title:"Confirm the First Win",owner:"CS Rep",outcome:"Customer and CS agree on the first deliverable.",guide:techGuides[account.tech_savviness]||techGuides.Medium});
+      for(let i=0;i<firstWin.length;i++){
+        const item=firstWin[i];
+        await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"POST",body:{
+          phase:"phase1",title:item.title,owner:item.owner,targetDate:`Day ${i+1}`,status:"To Do",
+          expectedOutcome:item.outcome,guide:item.guide,screenshotPlaceholder:"",videoUrl:""
+        }});
+      }
       await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"POST",body:{
-        phase:"phase1",title:item.title,owner:item.owner,targetDate:`Day ${i+1}`,status:"To Do",
-        expectedOutcome:item.outcome,guide:item.guide
+        phase:"phase2",title:"Expand later use cases",owner:"CS Rep",targetDate:"Week 3",status:"To Do",
+        expectedOutcome:"Later requirements are scoped after the First Win.",
+        guide:["Review remaining use cases.","Prioritize Phase 2.","Assign owners.","Schedule delivery.","Record the result."],
+        screenshotPlaceholder:"",videoUrl:""
       }});
+      role="cs";
+      setStatus("Activation plan generated.");
+      await loadOwner();
+    } catch(error){
+      setStatus(error.message || "Activation plan could not be generated.");
     }
-    await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"POST",body:{
-      phase:"phase2",title:"Expand later use cases",owner:"CS Rep",targetDate:"Week 3",status:"To Do",
-      expectedOutcome:"Later requirements are scoped after the First Win.",
-      guide:["Review remaining use cases.","Prioritize Phase 2.","Assign owners.","Schedule delivery.","Record the result."]
-    }});
-    role="cs";
-    await loadOwner();
   }
 
   function render(){
