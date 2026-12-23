@@ -136,6 +136,10 @@ export default {
     if (pathname === "/solutions") {
       return env.ASSETS.fetch(request);
     }
+    if (pathname === "/pilot-onboarding" || pathname === "/pilot-onboarding.html") {
+      requestUrl.pathname = "/pilot-onboarding.html";
+      return env.ASSETS.fetch(new Request(requestUrl, request));
+    }
     if (!isBackendPath(pathname)) {
       return env.ASSETS.fetch(request);
     }

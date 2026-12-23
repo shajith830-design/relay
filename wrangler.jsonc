@@ -33,7 +33,9 @@
       "/admin/*",
       "/features-services",
       "/features-services.html",
-      "/solutions"
+      "/solutions",
+      "/pilot-onboarding",
+      "/pilot-onboarding.html"
     ],
     "not_found_handling": "404-page"
   },
