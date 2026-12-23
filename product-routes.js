@@ -3516,7 +3516,21 @@ function installProductRoutes(app, db, isProduction) {
         AND account_id=(SELECT id FROM pilot_onboarding_accounts WHERE owner_token=$2)
       RETURNING *
     `).get(req.params.taskId, req.params.ownerToken, JSON.stringify(guide),
-      requiredText(req.body.screenshotPlaceholder, 240), requiredText(req.body.videoUrl, 500));
+      requiredText(req.body.screenshotPlaceholder, 5000000), requiredText(req.body.videoUrl, 500));
+    if (!task) return sendError(res, 404, "Task not found.");
+    return res.json({ task });
+  });
+
+  app.patch("/api/pilot-onboarding/customer/:magicToken/tasks/:taskId", sameOrigin, async (req, res) => {
+    const status = ["To Do", "In Progress", "Done"].includes(req.body.status) ? req.body.status : null;
+    if (!status) return sendError(res, 400, "Invalid task status.");
+    const task = await database.prepare(`
+      UPDATE pilot_onboarding_tasks
+      SET status=$3
+      WHERE id=$1
+        AND account_id=(SELECT id FROM pilot_onboarding_accounts WHERE magic_token=$2)
+      RETURNING *
+    `).get(req.params.taskId, req.params.magicToken, status);
     if (!task) return sendError(res, 404, "Task not found.");
     return res.json({ task });
   });

@@ -155,10 +155,10 @@
     updateMetrics();
   }
 
-  function taskCard(task,cs){
+  function taskCard(task,cs,customer=false){
     const guide=task.guide||[];
     const video=/^https?:\/\//i.test(task.videoUrl||"")?task.videoUrl:"";
-    return `<article class="task-card"><h3>${escape(task.title)}</h3><div class="task-meta"><span>Owner: ${escape(task.owner)}</span><span>Target: ${escape(task.targetDate)}</span><span>Status: ${escape(task.status)}</span></div><p><strong>Expected outcome:</strong> ${escape(task.outcome)}</p>${guide.length?`<div class="guide"><strong>Micro-guide</strong>${task.screenshot?`<p><strong>Screenshot:</strong> ${escape(task.screenshot)}</p>`:""}${video?`<p><strong>Video:</strong> <a href="${escape(video)}" target="_blank" rel="noopener noreferrer">Open guide video</a></p>`:""}<ol>${guide.map((step,i)=>`<li>${escape(step)} <button class="text-button" type="button" data-help-task="${task.id}" data-help-step="${i+1}">Get help</button></li>`).join("")}</ol></div>`:""}${cs?`<label>Status<select data-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select></label>`:""}</article>`;
+    return `<article class="task-card"><h3>${escape(task.title)}</h3><div class="task-meta"><span>Owner: ${escape(task.owner)}</span><span>Target: ${escape(task.targetDate)}</span><span>Status: ${escape(task.status)}</span></div><p><strong>Expected outcome:</strong> ${escape(task.outcome)}</p>    ${guide.length?`<div class="guide"><strong>Micro-guide</strong>${task.screenshot?`<p><strong>Screenshot:</strong> ${/^data:image\//.test(task.screenshot)?`<img src="${escape(task.screenshot)}" alt="Task screenshot" style="max-width:100%;height:auto">`:escape(task.screenshot)}</p>`:""}${video?`<p><strong>Video:</strong> <a href="${escape(video)}" target="_blank" rel="noopener noreferrer">Open guide video</a></p>`:""}<ol>${guide.map((step,i)=>`<li>${escape(step)} <button class="text-button" type="button" data-help-task="${task.id}" data-help-step="${i+1}">Get help</button></li>`).join("")}</ol></div>`:""}${cs?`<label>Status<select data-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select></label>`:""}${customer&&task.owner==="Customer"?`<label>Status<select data-customer-task-status="${task.id}"><option ${task.status==="To Do"?"selected":""}>To Do</option><option ${task.status==="In Progress"?"selected":""}>In Progress</option><option ${task.status==="Done"?"selected":""}>Done</option></select></label>`:""}</article>`;
   }
 
   function renderTasks(){
@@ -166,7 +166,7 @@
     const progress=phase1.length?Math.round(phase1.filter(t=>t.status==="Done").length/phase1.length*100):0;
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">LIVE CS DASHBOARD</p><h2>${escape(account.name)} activation plan</h2></div><span class="pilot-badge">${escape(account.tech_savviness)} tech-savviness</span></div>
       <section class="pilot-panel full"><h3>Gap Detector</h3>${flags().map(gap).join(" ")||"<span class='gap native'>No flags</span>"}</section>
-      <section class="pilot-panel full guide-builder"><h3>Attach micro-guide</h3><div class="pilot-fields"><label>Task<select id="guide-task">${tasks.map(t=>`<option value="${t.id}">${escape(t.title)}</option>`).join("")}</select></label><label>Screenshot placeholder<input id="guide-screenshot"></label><label>Video URL<input id="guide-video" type="url"></label><label class="full">3–5 steps<textarea id="guide-steps" rows="4"></textarea></label><button id="save-guide" class="button secondary" type="button">Attach guide</button></div></section>
+      <section class="pilot-panel full guide-builder"><h3>Attach micro-guide</h3><div class="pilot-fields"><label>Task<select id="guide-task">${tasks.map(t=>`<option value="${t.id}">${escape(t.title)}</option>`).join("")}</select></label><label>Screenshot<input id="guide-screenshot" type="file" accept="image/png,image/jpeg,image/webp"></label><label>Video URL<input id="guide-video" type="url"></label><label class="full">3–5 steps<textarea id="guide-steps" rows="4"></textarea></label><button id="save-guide" class="button secondary" type="button">Attach guide</button></div></section>
       <section class="pilot-panel full"><div class="phase-head"><h3>Phase 1: First Win (Live Now)</h3><strong>${progress}% complete</strong></div>${phase1.map(t=>taskCard(t,true)).join("")||"<p>No Phase 1 tasks. Generate an activation plan.</p>"}</section>
       <section class="pilot-panel full"><h3>Phase 2: Later</h3>${phase2.map(t=>taskCard(t,true)).join("")||"<p>No Phase 2 tasks.</p>"}</section>`;
     document.querySelectorAll("[data-task-status]").forEach(select=>select.addEventListener("change",()=>updateStatus(select.dataset.taskStatus,select.value)));
@@ -181,8 +181,14 @@
   async function saveGuide(){
     const guide=split(document.getElementById("guide-steps").value.replace(/\n/g,";"));
     if(guide.length<3||guide.length>5){alert("Enter 3–5 guide steps.");return;}
+    const file=document.getElementById("guide-screenshot").files?.[0];
+    let screenshot="";
+    if(file){
+      if(file.size>2*1024*1024){alert("Screenshot must be 2 MB or smaller.");return;}
+      screenshot=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||""));reader.onerror=reject;reader.readAsDataURL(file);});
+    }
     await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks/${encodeURIComponent(document.getElementById("guide-task").value)}/guide`,{method:"PATCH",body:{
-      guide,screenshotPlaceholder:document.getElementById("guide-screenshot").value,videoUrl:document.getElementById("guide-video").value
+      guide,screenshotPlaceholder:screenshot,videoUrl:document.getElementById("guide-video").value
     }});
     await loadOwner();
   }
@@ -191,9 +197,16 @@
     const phase1=tasks.filter(t=>t.phase==="phase1"),phase2=tasks.filter(t=>t.phase==="phase2");
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">CUSTOMER MAGIC-LINK VIEW</p><h2>${escape(account.name)} activation plan</h2></div><span class="pilot-badge">${escape(account.tech_savviness)} tech-savviness</span></div>
       <button id="copy-link" class="button secondary" type="button">Copy customer link</button><span id="copy-status" class="muted"></span>
-      <section class="pilot-panel full"><h3>Phase 1: First Win</h3>${phase1.map(t=>taskCard(t,false)).join("")||"<p>No tasks yet.</p>"}</section>
-      <section class="pilot-panel full"><h3>Phase 2: Later</h3>${phase2.map(t=>taskCard(t,false)).join("")||"<p>No later tasks.</p>"}</section>`;
+      <section class="pilot-panel full"><h3>Phase 1: First Win</h3>${phase1.map(t=>taskCard(t,false,true)).join("")||"<p>No tasks yet.</p>"}</section>
+      <section class="pilot-panel full"><h3>Phase 2: Later</h3>${phase2.map(t=>taskCard(t,false,true)).join("")||"<p>No later tasks.</p>"}</section>`;
     document.getElementById("copy-link").addEventListener("click",copyLink);
+    document.querySelectorAll("[data-customer-task-status]").forEach(select=>select.addEventListener("change",()=>updateCustomerStatus(select.dataset.customerTaskStatus,select.value)));
+  }
+
+  async function updateCustomerStatus(taskId,status){
+    const token=new URL(location.href).searchParams.get("token");
+    await api(`/api/pilot-onboarding/customer/${encodeURIComponent(token)}/tasks/${encodeURIComponent(taskId)}`,{method:"PATCH",body:{status}});
+    await customerView(token);
   }
 
   async function copyLink(){
@@ -243,7 +256,10 @@
   document.getElementById("support-submit").addEventListener("click",async()=>{
     const message=document.getElementById("support-message").value.trim();if(!message)return;
     await api(`/api/pilot-onboarding/customer/${encodeURIComponent(account.magic_token)}/tickets`,{method:"POST",body:{taskId:stuck?.taskId||null,guideStep:stuck?.step?Number(stuck.step):null,message}});
-    await loadOwner();document.getElementById("support-drawer").classList.remove("open");
+    const params=new URLSearchParams(location.search);
+    if(params.get("customer")==="1"&&params.get("token")) await customerView(params.get("token"));
+    else await loadOwner();
+    document.getElementById("support-drawer")?.classList.remove("open");
   });
 
   const params=new URLSearchParams(location.search);
