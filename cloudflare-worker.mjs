@@ -147,7 +147,14 @@ export default {
       return Response.redirect(requestUrl, 301);
     }
     if (pathname === "/pilot-onboarding") {
-      return env.ASSETS.fetch(request);
+      const response = await env.ASSETS.fetch(request);
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "no-store, max-age=0");
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers
+      });
     }
     if (!isBackendPath(pathname)) {
       return env.ASSETS.fetch(request);
