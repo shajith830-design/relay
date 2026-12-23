@@ -33,6 +33,7 @@ import pilotLabMigration from "./migrations/029_pilot_lab.sql";
 import pilotOnboardingFlagMigration from "./migrations/031_pilot_onboarding_flag.sql";
 import pilotOnboardingLiveMigration from "./migrations/032_pilot_onboarding_live.sql";
 import pilotOnboardingPublicMigration from "./migrations/033_pilot_onboarding_public.sql";
+import pilotGapReviewsMigration from "./migrations/034_pilot_gap_reviews.sql";
 
 const backendPaths = [
   "/api",
@@ -108,7 +109,8 @@ async function getBackendHandler(env) {
     "029_pilot_lab.sql": pilotLabMigration,
     "031_pilot_onboarding_flag.sql": pilotOnboardingFlagMigration,
     "032_pilot_onboarding_live.sql": pilotOnboardingLiveMigration,
-    "033_pilot_onboarding_public.sql": pilotOnboardingPublicMigration
+    "033_pilot_onboarding_public.sql": pilotOnboardingPublicMigration,
+    "034_pilot_gap_reviews.sql": pilotGapReviewsMigration
   };
 
   handlerPromise ??= (async () => {
