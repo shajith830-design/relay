@@ -13,3 +13,6 @@ ALTER TABLE pilot_onboarding_accounts
 
 CREATE UNIQUE INDEX IF NOT EXISTS pilot_onboarding_owner_token_uidx
   ON pilot_onboarding_accounts(owner_token);
+
+ALTER TABLE pilot_onboarding_accounts
+  ADD COLUMN IF NOT EXISTS gap_reviews JSONB NOT NULL DEFAULT '{}'::jsonb;

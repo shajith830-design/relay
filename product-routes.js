@@ -3416,15 +3416,15 @@ function installProductRoutes(app, db, isProduction) {
     const account = await database.prepare(`
       INSERT INTO pilot_onboarding_accounts
         (workspace_id, name, primary_pain, onboarding_problems, outcomes, workarounds,
-         use_cases, tech_savviness, magic_token, owner_token)
-      VALUES (NULL,$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)
+         use_cases, tech_savviness, magic_token, owner_token, gap_reviews)
+      VALUES (NULL,$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb)
       RETURNING id,name,primary_pain,onboarding_problems,outcomes,workarounds,use_cases,
-                tech_savviness,magic_token,owner_token
+                tech_savviness,magic_token,owner_token,gap_reviews
     `).get(name, requiredText(req.body.primaryPain, 2000),
       requiredText(req.body.onboardingProblems, 4000), requiredText(req.body.outcomes, 4000),
       requiredText(req.body.workarounds, 4000),
       JSON.stringify(Array.isArray(req.body.useCases) ? req.body.useCases : []),
-      tech, magicToken, ownerToken);
+      tech, magicToken, ownerToken, JSON.stringify(req.body.gapReviews || {}));
     return res.status(201).json({ account });
   });
 
@@ -3447,13 +3447,14 @@ function installProductRoutes(app, db, isProduction) {
     const account = await database.prepare(`
       UPDATE pilot_onboarding_accounts
       SET name=$2, primary_pain=$3, onboarding_problems=$4, outcomes=$5, workarounds=$6,
-          use_cases=$7::jsonb, tech_savviness=$8, updated_at=CURRENT_TIMESTAMP
+          use_cases=$7::jsonb, tech_savviness=$8, gap_reviews=$9::jsonb, updated_at=CURRENT_TIMESTAMP
       WHERE owner_token=$1
       RETURNING *
     `).get(req.params.ownerToken, requiredText(req.body.name, 160),
       requiredText(req.body.primaryPain, 2000), requiredText(req.body.onboardingProblems, 4000),
       requiredText(req.body.outcomes, 4000), requiredText(req.body.workarounds, 4000),
-      JSON.stringify(Array.isArray(req.body.useCases) ? req.body.useCases : []), tech);
+      JSON.stringify(Array.isArray(req.body.useCases) ? req.body.useCases : []), tech,
+      JSON.stringify(req.body.gapReviews || {}));
     if (!account) return sendError(res, 404, "Pilot workspace not found.");
     return res.json({ account });
   });

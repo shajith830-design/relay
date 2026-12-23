@@ -6,6 +6,39 @@
     "Customer portal":"Native","CRM handoff":"Native","Task dependencies":"Native",
     "Custom onboarding analytics":"Unsupported","Jira/Linear sync":"Workaround","Custom CSV validation":"Workaround"
   };
+  const useCaseTemplates = {
+    "Customer portal": [
+      {title:"Configure customer portal access",owner:"CS Rep",outcome:"Named customer contacts can open the private setup view.",guide:["Choose the customer contact.","Review the tasks marked for the customer.","Create a private portal link.","Send the link to the intended contact.","Confirm the customer can open the correct tasks."]},
+      {title:"Confirm customer first task",owner:"Customer",outcome:"The customer completes or clearly delegates the first portal task.",guide:["Open the customer portal.","Choose the first task.","Read the expected outcome.","Follow the task steps.","Record completion or request help."]}
+    ],
+    "CRM handoff": [
+      {title:"Verify sales handoff fields",owner:"CS Rep",outcome:"Customer, use cases, owners, and launch context are complete.",guide:["Open the sales handoff.","Compare it with the closed-won record.","Confirm missing fields.","Resolve conflicting facts.","Mark the handoff ready for kickoff."]}
+    ],
+    "Task dependencies": [
+      {title:"Map critical task sequence",owner:"CS Rep",outcome:"The team has a dependency-aware plan for the First Win.",guide:["List the First Win tasks.","Mark tasks that must finish first.","Add owners and target dates.","Check for circular dependencies.","Share the sequence with the team."]}
+    ],
+    "Jira/Linear sync": [
+      {title:"Confirm engineering handoff approach",owner:"CS Rep",outcome:"The workaround or integration approach is agreed before customer setup.",guide:["Confirm whether Jira or Linear is required.","Identify one accountable integration owner.","Document the temporary workaround if sync is unavailable.","Agree the review cadence.","Record the customer-facing expectation."]}
+    ],
+    "Custom CSV validation": [
+      {title:"Validate required data-file format",owner:"CS Rep",outcome:"The data file columns and validation owner are agreed.",guide:["List required columns.","Select a sample data file.","Confirm file ownership.","Run or describe validation.","Document any unsupported formats."]}
+    ],
+    "Custom onboarding analytics": [
+      {title:"Align custom analytics expectation",owner:"CS Rep",outcome:"The customer knows what analytics are native, workaround-based, or unsupported.",guide:["List the requested analytics.","Compare each request with current capabilities.","Mark native, workaround, or unsupported.","Reframe unsupported requests.","Record CS and customer agreement."]}
+    ]
+  };
+  const techGuides = {
+    Low:[
+      "Open the page named in this task.",
+      "Check that you are signed in to the correct customer workspace.",
+      "Follow the highlighted field or button on the screen.",
+      "Enter or select the requested value.",
+      "Save the change.",
+      "Confirm the expected result is visible."
+    ],
+    Medium:["Open the named page.","Confirm the correct workspace/account.","Complete the requested action.","Save or submit.","Verify the expected result."],
+    High:["Open the named page.","Complete the requested configuration/action.","Save and validate.","Record the result or error."]
+  };
   const escape = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[ch]));
   const split = value => String(value || "").split(/[\n;]+/).map(v=>v.trim()).filter(Boolean);
   let ownerToken = localStorage.getItem(ownerStorageKey) || "";
@@ -85,7 +118,8 @@
         onboardingProblems:document.getElementById("new-problems").value,
         outcomes:document.getElementById("new-outcomes").value,
         workarounds:document.getElementById("new-workarounds").value,
-        useCases:Array.from(document.querySelectorAll('input[name="new-use"]:checked')).map(i=>i.value)
+        useCases:Array.from(document.querySelectorAll('input[name="new-use"]:checked')).map(i=>i.value),
+        gapReviews:{}
       }});
       ownerToken=data.account.owner_token;
       localStorage.setItem(ownerStorageKey,ownerToken);
@@ -94,6 +128,7 @@
   }
 
   function renderSales(){
+    const gapReviews=account.gap_reviews||{};
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">LIVE · SALES HANDOFF</p><h2>${escape(account.name)} deal-close intake</h2></div></div>
       <div class="pilot-grid"><section class="pilot-panel full"><div class="pilot-fields">
         <label>Customer name<input id="handoff-name" value="${escape(account.name)}"></label>
@@ -105,7 +140,7 @@
         <fieldset class="full use-case-picker"><legend>Use cases</legend>${Object.keys(capabilityMap).map(use=>`<label><input type="checkbox" name="handoff-use" value="${escape(use)}" ${(account.use_cases||[]).includes(use)?"checked":""}> ${escape(use)} ${gap(use)}</label>`).join("")}</fieldset>
         <div class="full pilot-actions"><button id="save-handoff" class="button primary" type="button">Save handoff</button><button id="generate-plan" class="button secondary" type="button">Generate activation plan</button><span id="pilot-save-status" class="muted"></span></div>
       </div></section>
-      <section class="pilot-panel"><h3>Gap Detector</h3>${flags().map(gap).join(" ")||"<p>No gaps detected.</p>"}</section>
+      <section class="pilot-panel"><h3>Gap Detector &amp; expectation review</h3>${flags().map(use=>`<div class="gap-review"><div>${gap(use)}</div><label>Resolution<select data-gap-use="${escape(use)}"><option value="">Choose review</option><option ${gapReviews[use]==="Native"?"selected":""} value="Native">Reframe as native</option><option ${gapReviews[use]==="Workaround"?"selected":""} value="Workaround">Approve workaround</option><option ${gapReviews[use]==="Remove"?"selected":""} value="Remove">Remove/re-scope promise</option></select></label></div>`).join("")||"<p>No capability gaps detected.</p>"}</section>
       <section class="pilot-panel"><h3>Expectation alignment</h3><p>${flags().length?"Resolve or reframe: "+flags().join(", ")+". Promise only native capability or an approved support-led workaround.":"No major capability gaps detected."}</p></section></div>`;
     document.getElementById("save-handoff").addEventListener("click",saveHandoff);
     document.getElementById("generate-plan").addEventListener("click",generatePlan);
@@ -113,12 +148,15 @@
 
   async function saveHandoff(){
     setStatus("Saving...");
+    const gapReviews={...(account.gap_reviews||{})};
+    document.querySelectorAll("[data-gap-use]").forEach(select=>{if(select.value)gapReviews[select.dataset.gapUse]=select.value;});
     try {
       await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}`,{method:"PATCH",body:{
         name:document.getElementById("handoff-name").value,techSavviness:document.getElementById("handoff-tech").value,
         primaryPain:document.getElementById("handoff-pain").value,onboardingProblems:document.getElementById("handoff-problems").value,
         outcomes:document.getElementById("handoff-outcomes").value,workarounds:document.getElementById("handoff-workarounds").value,
-        useCases:Array.from(document.querySelectorAll('input[name="handoff-use"]:checked')).map(i=>i.value)
+        useCases:Array.from(document.querySelectorAll('input[name="handoff-use"]:checked')).map(i=>i.value),
+        gapReviews
       }});
       await loadOwner(); setStatus("Saved.");
     } catch(error){setStatus(error.message);}
@@ -128,14 +166,26 @@
     await saveHandoff();
     const problems=split(document.getElementById("handoff-problems")?.value || "").slice(0,3);
     const outcomes=split(document.getElementById("handoff-outcomes")?.value || "").slice(0,5);
-    const count=Math.min(5,Math.max(problems.length,outcomes.length)||1);
     await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"DELETE"});
-    for(let i=0;i<count;i++){
+    const templates=[];
+    (account.use_cases||[]).forEach(use=>{
+      (useCaseTemplates[use]||[]).forEach(template=>templates.push({...template,sourceUseCase:use}));
+    });
+    const problemTasks=problems.map((problem,i)=>({
+      title:`Resolve ${problem}`,owner:i%2?"CS Rep":"Customer",outcome:outcomes[i]||`A clear resolution is documented for ${problem}.`,
+      guide:techGuides[account.tech_savviness]||techGuides.Medium
+    }));
+    const outcomeTasks=outcomes.slice(problemTasks.length).map((outcome,i)=>({
+      title:`Deliver ${outcome}`,owner:i%2?"CS Rep":"Customer",outcome,
+      guide:techGuides[account.tech_savviness]||techGuides.Medium
+    }));
+    const firstWin=[...templates.map(template=>({title:template.title,owner:template.owner,outcome:template.outcome,guide:template.guide})),...problemTasks,...outcomeTasks].slice(0,5);
+    if(!firstWin.length)firstWin.push({title:"Confirm the First Win",owner:"CS Rep",outcome:"Customer and CS agree on the first deliverable.",guide:techGuides[account.tech_savviness]||techGuides.Medium});
+    for(let i=0;i<firstWin.length;i++){
+      const item=firstWin[i];
       await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"POST",body:{
-        phase:"phase1",title:problems[i]?`Resolve ${problems[i]}`:`Deliver ${outcomes[i]||"First Win"}`,
-        owner:i%2?"CS Rep":"Customer",targetDate:`Day ${i+1}`,status:"To Do",
-        expectedOutcome:outcomes[i]||problems[i]||"First Win completed",
-        guide:["Open the task.","Confirm the expected outcome.","Complete the specific action.","Record completion."]
+        phase:"phase1",title:item.title,owner:item.owner,targetDate:`Day ${i+1}`,status:"To Do",
+        expectedOutcome:item.outcome,guide:item.guide
       }});
     }
     await api(`/api/pilot-onboarding/accounts/${encodeURIComponent(ownerToken)}/tasks`,{method:"POST",body:{
@@ -216,9 +266,14 @@
   }
 
   function renderSupport(){
+    const ticketList=tickets.map(ticket=>{
+      const task=tasks.find(t=>String(t.id)===String(ticket.task_id));
+      return `<article class="support-ticket"><strong>${escape(ticket.status||"Open")}</strong><p>${escape(ticket.message)}</p><small>${task?escape(task.title):"General support"}${ticket.guide_step?` · guide step ${escape(ticket.guide_step)}`:""}</small></article>`;
+    }).join("")||"<p>No support tickets yet.</p>";
     content.innerHTML=`<div class="pilot-view-head"><div><p class="eyebrow">SUPPORT AGENT VIEW</p><h2>${escape(account.name)} context</h2></div></div><div class="pilot-grid">
       <section class="pilot-panel"><h3>Sales handoff</h3><p>${escape(account.primary_pain)}</p><p><strong>Problems:</strong> ${escape(account.onboarding_problems)}</p><p><strong>Outcomes:</strong> ${escape(account.outcomes)}</p></section>
-      <section class="pilot-panel"><h3>Activation</h3><p>Tech-savviness: ${escape(account.tech_savviness)}</p><p>Gap flags: ${flags().length}</p><p>Tickets: ${tickets.length}</p></section></div>`;
+      <section class="pilot-panel"><h3>Activation</h3><p>Tech-savviness: ${escape(account.tech_savviness)}</p><p>Gap flags: ${flags().length}</p><p>Tickets: ${tickets.length}</p></section>
+      <section class="pilot-panel full"><h3>Support inbox</h3>${ticketList}</section></div>`;
   }
 
   function openSupport(taskId,step){
